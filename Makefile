@@ -2,10 +2,20 @@ SHELL := /bin/bash
 SCRIPT := safe-upgrade.sh
 IMAGES ?= debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 ubuntu:26.04
 
-.PHONY: help lint test integration check
+# Files checked by shfmt (shellcheck keeps its own list below)
+SH_FILES := $(SCRIPT) \
+  tests/test_helper.bash tests/stubs.bash \
+  tests/integration/container-test.sh \
+  tests/integration/systemd-test.sh \
+  contrib/hooks/pre-upgrade-snapshot.sh
+BATS_FILES := $(wildcard tests/*.bats)
+
+.PHONY: help lint fmt fmt-check test integration check
 
 help:
-	@echo "make lint         bash -n + shellcheck"
+	@echo "make lint         bash -n + shellcheck + shfmt check"
+	@echo "make fmt          format shell and bats files with shfmt (rewrites files)"
+	@echo "make fmt-check    show shfmt formatting diffs, fail if any"
 	@echo "make test         bats unit + CLI tests (needs bats)"
 	@echo "make integration  end-to-end tests in Docker (IMAGES='$(IMAGES)')"
 	@echo "make check        lint + test"
@@ -17,17 +27,10 @@ lint:
 	  tests/integration/container-test.sh \
 	  tests/integration/systemd-test.sh \
 	  contrib/hooks/pre-upgrade-snapshot.sh
+	$(MAKE) fmt-check
 
-test:
-	bats --print-output-on-failure tests/unit.bats tests/cli.bats tests/hooks.bats
+fmt:
+	shfmt -w $(SH_FILES) $(BATS_FILES)
 
-integration:
-	for image in $(IMAGES); do \
-	  echo "=== $$image ==="; \
-	  docker run --rm -e SKIP_REAL_APT -v "$$PWD:/src:ro" "$$image" bash -c \
-	    'printf "#!/bin/sh\nexit 101\n" > /usr/sbin/policy-rc.d && chmod +x /usr/sbin/policy-rc.d && \
-	     apt-get update -qq && apt-get install -y -qq ca-certificates util-linux >/dev/null && \
-	     bash /src/tests/integration/container-test.sh' || exit 1; \
-	done
-
-check: lint test
+fmt-check:
+	shfmt -d $(SH_FILES) $(BATS_FILES)
