@@ -31,6 +31,9 @@ jobs:
           chmod +x shfmt
           sudo mv shfmt /usr/local/bin/shfmt
 
+      - name: shfmt
+        run: make fmt-check
+
       - name: File hygiene (shebang, line endings)
         run: |
           set -eu
