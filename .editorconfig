@@ -1,0 +1,12 @@
+root = true
+
+[*.{sh,bash}]
+shell_variant = bash
+indent_style = space
+indent_size = 2
+switch_case_indent = true
+
+[*.bats]
+shell_variant = bats
+indent_style = space
+indent_size = 2
