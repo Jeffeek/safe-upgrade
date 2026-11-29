@@ -1,0 +1,53 @@
+name: Links
+
+on:
+  pull_request:
+    paths: ["**/*.md", ".github/workflows/links.yml"]
+  schedule:
+    - cron: "17 4 * * 1"          # weekly, Monday
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lychee:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write               # only used by the scheduled issue step
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore lychee cache
+        uses: actions/cache@v4
+        with:
+          path: .lycheecache
+          key: cache-lychee-${{ github.sha }}
+          restore-keys: cache-lychee-
+
+      - name: Check links
+        id: lychee
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: >-
+            --no-progress
+            --cache --max-cache-age 1d
+            --include-fragments
+            --accept 200,206,429
+            './**/*.md'
+          output: lychee/out.md
+          # PRs fail on broken links; the weekly run only reports
+          fail: ${{ github.event_name != 'schedule' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Open issue for broken links
+        if: github.event_name == 'schedule' && steps.lychee.outputs.exit_code != 0
+        uses: peter-evans/create-issue-from-file@v5
+        with:
+          title: Link check report
+          content-filepath: lychee/out.md
+          labels: automated issue
