@@ -282,7 +282,7 @@ setup() {
 # ---------------------------------------------------------------------------
 
 @test "needs_reboot: /run/reboot-required triggers a reboot" {
-  : > "$TEST_REBOOT_FLAG"
+  : >"$TEST_REBOOT_FLAG"
   sh_run 'needs_reboot'
   [ "$status" -eq 0 ]
 }
@@ -393,7 +393,7 @@ setup() {
 }
 
 @test "needs_reboot: /run/reboot-required still wins on Pi-style kernels" {
-  : > "$TEST_REBOOT_FLAG"
+  : >"$TEST_REBOOT_FLAG"
   sh_run 'FAKE_KERNEL=6.6.51+rpt-rpi-v8; needs_reboot'
   [ "$status" -eq 0 ]
 }
@@ -451,21 +451,21 @@ setup() {
 }
 
 @test "check_previous_runs: finished runs do not block" {
-  echo "success 1700000000" > "$TEST_STATE_DIR/run-1.status"
-  echo "failed:1 1700000001" > "$TEST_STATE_DIR/run-2.status"
+  echo "success 1700000000" >"$TEST_STATE_DIR/run-1.status"
+  echo "failed:1 1700000001" >"$TEST_STATE_DIR/run-2.status"
   sh_run 'check_previous_runs'
   [ "$status" -eq 0 ]
 }
 
 @test "check_previous_runs: a 'running' record blocks the next run" {
-  echo "running pid=123 started=1700000000" > "$TEST_STATE_DIR/run-1.status"
+  echo "running pid=123 started=1700000000" >"$TEST_STATE_DIR/run-1.status"
   sh_run 'check_previous_runs'
   [ "$status" -eq 1 ]
   [[ "$output" == *"earlier run appears to have been interrupted"* ]]
 }
 
 @test "check_previous_runs: an empty record blocks the next run" {
-  : > "$TEST_STATE_DIR/run-1.status"
+  : >"$TEST_STATE_DIR/run-1.status"
   sh_run 'check_previous_runs'
   [ "$status" -eq 1 ]
 }
@@ -476,22 +476,22 @@ setup() {
 
 @test "rotate_state: keeps the 20 newest completed snapshot pairs" {
   for i in $(seq -w 1 25); do
-    : > "$TEST_STATE_DIR/packages-202601010000$i-1.before"
-    : > "$TEST_STATE_DIR/packages-202601010000$i-1.after"
+    : >"$TEST_STATE_DIR/packages-202601010000$i-1.before"
+    : >"$TEST_STATE_DIR/packages-202601010000$i-1.after"
   done
   sh_run 'rotate_state'
   [ "$status" -eq 0 ]
   [ "$(ls "$TEST_STATE_DIR"/packages-*.before | wc -l)" -eq 20 ]
-  [ "$(ls "$TEST_STATE_DIR"/packages-*.after  | wc -l)" -eq 20 ]
+  [ "$(ls "$TEST_STATE_DIR"/packages-*.after | wc -l)" -eq 20 ]
   [ ! -e "$TEST_STATE_DIR/packages-20260101000001-1.before" ]
   [ -e "$TEST_STATE_DIR/packages-20260101000025-1.before" ]
 }
 
 @test "rotate_state: never deletes an incomplete snapshot (no .after)" {
-  : > "$TEST_STATE_DIR/packages-20250101000000-1.before"
+  : >"$TEST_STATE_DIR/packages-20250101000000-1.before"
   for i in $(seq -w 1 25); do
-    : > "$TEST_STATE_DIR/packages-202601010000$i-1.before"
-    : > "$TEST_STATE_DIR/packages-202601010000$i-1.after"
+    : >"$TEST_STATE_DIR/packages-202601010000$i-1.before"
+    : >"$TEST_STATE_DIR/packages-202601010000$i-1.after"
   done
   sh_run 'rotate_state'
   [ "$status" -eq 0 ]
@@ -500,7 +500,7 @@ setup() {
 
 @test "rotate_state: keeps the 20 newest run-status files" {
   for i in $(seq -w 1 25); do
-    echo "success 1" > "$TEST_STATE_DIR/run-202601010000$i-1.status"
+    echo "success 1" >"$TEST_STATE_DIR/run-202601010000$i-1.status"
   done
   sh_run 'rotate_state'
   [ "$status" -eq 0 ]
@@ -510,9 +510,9 @@ setup() {
 }
 
 @test "rotate_state: does nothing when below the retention limit" {
-  echo "success 1" > "$TEST_STATE_DIR/run-1.status"
-  : > "$TEST_STATE_DIR/packages-1.before"
-  : > "$TEST_STATE_DIR/packages-1.after"
+  echo "success 1" >"$TEST_STATE_DIR/run-1.status"
+  : >"$TEST_STATE_DIR/packages-1.before"
+  : >"$TEST_STATE_DIR/packages-1.after"
   sh_run 'rotate_state'
   [ "$status" -eq 0 ]
   [ -e "$TEST_STATE_DIR/run-1.status" ]
@@ -532,8 +532,8 @@ setup() {
 }
 
 @test "report_package_changes: counts installed, upgraded and removed" {
-  printf 'bash\t5.1\ncurl\t8.0\ngone\t1.0\n' > "$BATS_TEST_TMPDIR/old"
-  printf 'bash\t5.2\ncurl\t8.0\nnew\t2.0\n'  > "$BATS_TEST_TMPDIR/new"
+  printf 'bash\t5.1\ncurl\t8.0\ngone\t1.0\n' >"$BATS_TEST_TMPDIR/old"
+  printf 'bash\t5.2\ncurl\t8.0\nnew\t2.0\n' >"$BATS_TEST_TMPDIR/new"
   export OLD="$BATS_TEST_TMPDIR/old" NEW="$BATS_TEST_TMPDIR/new"
   sh_run 'report_package_changes "$OLD" "$NEW"'
   [ "$status" -eq 0 ]
@@ -541,7 +541,7 @@ setup() {
 }
 
 @test "report_package_changes: identical inventories report no changes" {
-  printf 'bash\t5.2\n' > "$BATS_TEST_TMPDIR/old"
+  printf 'bash\t5.2\n' >"$BATS_TEST_TMPDIR/old"
   cp "$BATS_TEST_TMPDIR/old" "$BATS_TEST_TMPDIR/new"
   export OLD="$BATS_TEST_TMPDIR/old" NEW="$BATS_TEST_TMPDIR/new"
   sh_run 'report_package_changes "$OLD" "$NEW"'
@@ -639,7 +639,7 @@ setup() {
 }
 
 @test "safe_path: a regular file is accepted" {
-  : > "$BATS_TEST_TMPDIR/regular"
+  : >"$BATS_TEST_TMPDIR/regular"
   export P="$BATS_TEST_TMPDIR/regular"
   sh_run 'safe_path "$P"'
   [ "$status" -eq 0 ]
@@ -663,7 +663,7 @@ setup() {
   if [ "$(id -u)" -eq 0 ]; then
     skip "needs a non-root user to create a non-root-owned file"
   fi
-  : > "$BATS_TEST_TMPDIR/mine"
+  : >"$BATS_TEST_TMPDIR/mine"
   export P="$BATS_TEST_TMPDIR/mine"
   sh_run 'check_owned_root_path "$P"'
   [ "$status" -eq 1 ]

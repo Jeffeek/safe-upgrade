@@ -27,7 +27,10 @@
 #
 set -euo pipefail
 
-die() { echo "pre-upgrade-snapshot: $*" >&2; exit 1; }
+die() {
+  echo "pre-upgrade-snapshot: $*" >&2
+  exit 1
+}
 
 # A timestamp for the default snapshot name. date is fine here (unlike inside
 # safe-upgrade's resumable workflow, this is a plain one-shot script).
@@ -36,7 +39,9 @@ stamp=$(date +%Y%m%d-%H%M%S)
 # Run a command, or just print it under SNAPSHOT_DRY_RUN.
 run() {
   if [ "${SNAPSHOT_DRY_RUN:-0}" = 1 ]; then
-    printf 'DRY-RUN:'; printf ' %q' "$@"; printf '\n'
+    printf 'DRY-RUN:'
+    printf ' %q' "$@"
+    printf '\n'
     return 0
   fi
   "$@"
@@ -46,8 +51,8 @@ snapshot_lvm() {
   local name=${LVM_SNAPSHOT_NAME:-pre-upgrade-$stamp}
   [ -n "${LVM_VOLUME:-}" ] || die "LVM_VOLUME is required for SNAPSHOT_METHOD=lvm."
   [ -n "${LVM_SNAPSHOT_SIZE:-}" ] || die "LVM_SNAPSHOT_SIZE is required (e.g. 5G)."
-  [[ "$LVM_SNAPSHOT_SIZE" =~ ^[0-9]+[kKmMgGtT]?$ ]] \
-    || die "LVM_SNAPSHOT_SIZE '$LVM_SNAPSHOT_SIZE' is not a valid lvcreate size."
+  [[ "$LVM_SNAPSHOT_SIZE" =~ ^[0-9]+[kKmMgGtT]?$ ]] ||
+    die "LVM_SNAPSHOT_SIZE '$LVM_SNAPSHOT_SIZE' is not a valid lvcreate size."
   if [ "${SNAPSHOT_DRY_RUN:-0}" != 1 ]; then
     command -v lvcreate >/dev/null 2>&1 || die "lvcreate not found; is LVM installed?"
     [ -e "$LVM_VOLUME" ] || die "LVM_VOLUME '$LVM_VOLUME' does not exist."
@@ -71,10 +76,10 @@ snapshot_btrfs() {
 
 main() {
   case "${SNAPSHOT_METHOD:-}" in
-    lvm)   snapshot_lvm ;;
+    lvm) snapshot_lvm ;;
     btrfs) snapshot_btrfs ;;
-    "")    die "SNAPSHOT_METHOD is required (lvm or btrfs)." ;;
-    *)     die "Unknown SNAPSHOT_METHOD '$SNAPSHOT_METHOD' (expected lvm or btrfs)." ;;
+    "") die "SNAPSHOT_METHOD is required (lvm or btrfs)." ;;
+    *) die "Unknown SNAPSHOT_METHOD '$SNAPSHOT_METHOD' (expected lvm or btrfs)." ;;
   esac
 }
 

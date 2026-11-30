@@ -24,7 +24,8 @@ SCRIPT=${SCRIPT:-$ROOT/safe-upgrade.sh}
 CONTRIB=$ROOT/contrib/systemd
 
 if [ "$(id -u)" -ne 0 ]; then
-  echo "Run as root on a disposable VM." >&2; exit 2
+  echo "Run as root on a disposable VM." >&2
+  exit 2
 fi
 if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${I_UNDERSTAND_THIS_MODIFIES_THE_SYSTEM:-}" != yes ]; then
   echo "Refusing to run: this modifies the system. Set I_UNDERSTAND_THIS_MODIFIES_THE_SYSTEM=yes on a throw-away VM." >&2
@@ -44,10 +45,22 @@ export FAKE_APT_LOG=/tmp/fake-apt.log
 export FAKE_APT_FULL_SIM=/tmp/fake-full.sim
 export FAKE_APT_AUTOREMOVE_SIM=/tmp/fake-autoremove.sim
 
-FAILS=0; CUR=""; CUR_OK=1; OUT=""; RC=0
+FAILS=0
+CUR=""
+CUR_OK=1
+OUT=""
+RC=0
 
-begin() { CUR=$1; CUR_OK=1; OUT=""; RC=0; }
-fail()  { echo "  FAIL: $*"; CUR_OK=0; }
+begin() {
+  CUR=$1
+  CUR_OK=1
+  OUT=""
+  RC=0
+}
+fail() {
+  echo "  FAIL: $*"
+  CUR_OK=0
+}
 end() {
   if [ "$CUR_OK" -eq 1 ]; then
     echo "ok   - $CUR"
@@ -57,12 +70,12 @@ end() {
     FAILS=$((FAILS + 1))
   fi
 }
-assert_rc()      { [ "$RC" -eq "$1" ] || fail "expected exit code $1, got $RC"; }
-assert_out()     { grep -qF -- "$1" <<<"$OUT" || fail "output does not contain: $1"; }
-assert_no_out()  { ! grep -qF -- "$1" <<<"$OUT" || fail "output unexpectedly contains: $1"; }
-assert_file()    { [ -e "$1" ] || fail "missing file: $1"; }
+assert_rc() { [ "$RC" -eq "$1" ] || fail "expected exit code $1, got $RC"; }
+assert_out() { grep -qF -- "$1" <<<"$OUT" || fail "output does not contain: $1"; }
+assert_no_out() { ! grep -qF -- "$1" <<<"$OUT" || fail "output unexpectedly contains: $1"; }
+assert_file() { [ -e "$1" ] || fail "missing file: $1"; }
 assert_no_file() { [ ! -e "$1" ] || fail "unexpected file: $1"; }
-assert_file_has(){ grep -qE -- "$2" "$1" 2>/dev/null || fail "$1 does not match /$2/"; }
+assert_file_has() { grep -qE -- "$2" "$1" 2>/dev/null || fail "$1 does not match /$2/"; }
 
 real_apt_calls() { grep -E "$1" "$FAKE_APT_LOG" 2>/dev/null | grep -vF -- ' -s ' || true; }
 
@@ -80,14 +93,17 @@ wait_prop() { # unit property value
 
 reset_state() {
   rm -rf "$STATE" "$LOGF" "$LOCKF" /tmp/notify.out /run/reboot-required \
-         "$FAKE_APT_LOG" "$FAKE_APT_FULL_SIM" "$FAKE_APT_AUTOREMOVE_SIM" "$SHUTDOWN_MARK"
-  : > "$FAKE_APT_LOG"
+    "$FAKE_APT_LOG" "$FAKE_APT_FULL_SIM" "$FAKE_APT_AUTOREMOVE_SIM" "$SHUTDOWN_MARK"
+  : >"$FAKE_APT_LOG"
 }
 
 # run_script [VAR=value ...] -- [script args ...]  ->  OUT, RC
 run_script() {
   local -a envs=()
-  while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do
+    envs+=("$1")
+    shift
+  done
   shift
   OUT=$(env ${envs[@]+"${envs[@]}"} bash "$SCRIPT" "$@" 2>&1)
   RC=$?
@@ -95,14 +111,14 @@ run_script() {
 
 sim_two_upgrades() {
   printf '%s\n' 'Inst curl [8.0.1] (8.1.0 Debian:stable [amd64])' \
-                'Inst libcurl4 [8.0.1] (8.1.0 Debian:stable [amd64])' > "$FAKE_APT_FULL_SIM"
+    'Inst libcurl4 [8.0.1] (8.1.0 Debian:stable [amd64])' >"$FAKE_APT_FULL_SIM"
 }
 
 # ---------------------------------------------------------------------------
 # Fakes and test units
 # ---------------------------------------------------------------------------
 install_fakes() {
-  cat > /usr/local/bin/apt-get <<'EOF'
+  cat >/usr/local/bin/apt-get <<'EOF'
 #!/bin/bash
 # Fake apt-get for safe-upgrade integration tests.
 echo "apt-get $*" >> "${FAKE_APT_LOG:-/tmp/fake-apt.log}"
@@ -137,7 +153,7 @@ case "$cmd" in
 esac
 exit 0
 EOF
-  cat > /usr/local/bin/shutdown <<'EOF'
+  cat >/usr/local/bin/shutdown <<'EOF'
 #!/bin/bash
 echo "shutdown $*" >> "${FAKE_APT_LOG:-/tmp/fake-apt.log}"
 : > /usr/local/bin/.shutdown-called
@@ -146,7 +162,7 @@ EOF
 }
 
 mkunit() { # name, then unit file text on stdin
-  cat > "$UNITDIR/$1.service"
+  cat >"$UNITDIR/$1.service"
 }
 
 install_test_units() {
@@ -201,12 +217,12 @@ cleanup() {
     rm -f "$UNITDIR/su-test-$u.service"
   done
   rm -f "$UNITDIR/safe-upgrade.service" "$UNITDIR/safe-upgrade.timer" \
-        /etc/default/safe-upgrade /usr/local/sbin/safe-upgrade.sh /usr/local/sbin/su-test-notify.sh \
-        /usr/local/bin/apt-get /usr/local/bin/shutdown "$SHUTDOWN_MARK"
+    /etc/default/safe-upgrade /usr/local/sbin/safe-upgrade.sh /usr/local/sbin/su-test-notify.sh \
+    /usr/local/bin/apt-get /usr/local/bin/shutdown "$SHUTDOWN_MARK"
   systemctl daemon-reload >/dev/null 2>&1
   systemctl reset-failed >/dev/null 2>&1
   rm -rf "$STATE" "$LOGF" "$LOCKF" /tmp/notify.out /run/reboot-required \
-         "$FAKE_APT_LOG" "$FAKE_APT_FULL_SIM" "$FAKE_APT_AUTOREMOVE_SIM"
+    "$FAKE_APT_LOG" "$FAKE_APT_FULL_SIM" "$FAKE_APT_AUTOREMOVE_SIM"
 }
 trap cleanup EXIT
 
@@ -227,21 +243,24 @@ SVC_COMMON=(POST_UPGRADE_SETTLE_SECONDS=0)
 echo "== systemd unit-state checks =="
 
 begin "S1 healthy services (active, oneshot, oneshot+RemainAfterExit) pass"
-reset_state; sim_two_upgrades
+reset_state
+sim_two_upgrades
 run_script "${SVC_COMMON[@]}" POST_UPGRADE_SERVICES="su-test-active su-test-oneshot-ok su-test-oneshot-rae" -- --no-reboot
 assert_rc 0
 assert_no_out "Post-upgrade service"
 end
 
 begin "S2 a failed unit fails the run"
-reset_state; sim_two_upgrades
+reset_state
+sim_two_upgrades
 run_script "${SVC_COMMON[@]}" POST_UPGRADE_SERVICES="su-test-failed" -- --no-reboot
 assert_rc 1
 assert_out "failed state: su-test-failed"
 end
 
 begin "S3 a stopped long-running unit fails the run"
-reset_state; sim_two_upgrades
+reset_state
+sim_two_upgrades
 run_script "${SVC_COMMON[@]}" POST_UPGRADE_SERVICES="su-test-stopped" -- --no-reboot
 assert_rc 1
 assert_out "not active"
@@ -249,24 +268,27 @@ assert_out "su-test-stopped"
 end
 
 begin "S4 a unit in an auto-restart loop fails the run (without a 30s wait)"
-reset_state; sim_two_upgrades
+reset_state
+sim_two_upgrades
 start=$(date +%s)
 run_script "${SVC_COMMON[@]}" POST_UPGRADE_SERVICES="su-test-loop" -- --no-reboot
-elapsed=$(( $(date +%s) - start ))
+elapsed=$(($(date +%s) - start))
 assert_rc 1
 assert_out "not stable"
 [ "$elapsed" -lt 25 ] || fail "took ${elapsed}s; a restart loop must not be waited on"
 end
 
 begin "S5 an unknown unit fails the run"
-reset_state; sim_two_upgrades
+reset_state
+sim_two_upgrades
 run_script "${SVC_COMMON[@]}" POST_UPGRADE_SERVICES="su-test-does-not-exist" -- --no-reboot
 assert_rc 1
 assert_out "unknown unit: su-test-does-not-exist"
 end
 
 begin "S6 a unit that is still starting is waited for"
-reset_state; sim_two_upgrades
+reset_state
+sim_two_upgrades
 systemctl stop su-test-slow.service 2>/dev/null
 systemctl start --no-block su-test-slow.service
 run_script "${SVC_COMMON[@]}" POST_UPGRADE_SERVICES="su-test-slow" -- --no-reboot
@@ -275,14 +297,16 @@ assert_no_out "not stable"
 end
 
 begin "S7 service checks run only when something changed"
-reset_state     # no pending upgrades -> nothing mutated
+reset_state # no pending upgrades -> nothing mutated
 run_script "${SVC_COMMON[@]}" POST_UPGRADE_SERVICES="su-test-failed" -- --no-reboot
 assert_rc 0
 assert_out "Nothing was changed"
 end
 
 begin "S8 a failed service check blocks the automatic reboot"
-reset_state; sim_two_upgrades; touch /run/reboot-required
+reset_state
+sim_two_upgrades
+touch /run/reboot-required
 run_script "${SVC_COMMON[@]}" REBOOT_MIN_INTERVAL=0 POST_UPGRADE_SERVICES="su-test-failed" -- --reboot
 assert_rc 1
 assert_out "Not scheduling an automatic reboot"
@@ -290,7 +314,9 @@ assert_no_file "$SHUTDOWN_MARK"
 end
 
 begin "S9 (control) healthy services allow the automatic reboot"
-reset_state; sim_two_upgrades; touch /run/reboot-required
+reset_state
+sim_two_upgrades
+touch /run/reboot-required
 run_script "${SVC_COMMON[@]}" REBOOT_MIN_INTERVAL=0 POST_UPGRADE_SERVICES="su-test-active" -- --reboot
 assert_rc 0
 assert_out "Scheduling reboot in 1 minute"
@@ -305,8 +331,8 @@ if [ ! -f "$CONTRIB/safe-upgrade.service" ]; then
 else
   install -m 0755 "$SCRIPT" /usr/local/sbin/safe-upgrade.sh
   install -m 0644 "$CONTRIB/safe-upgrade.service" "$UNITDIR/safe-upgrade.service"
-  install -m 0644 "$CONTRIB/safe-upgrade.timer"   "$UNITDIR/safe-upgrade.timer"
-  cat > /usr/local/sbin/su-test-notify.sh <<'EOF'
+  install -m 0644 "$CONTRIB/safe-upgrade.timer" "$UNITDIR/safe-upgrade.timer"
+  cat >/usr/local/sbin/su-test-notify.sh <<'EOF'
 #!/bin/sh
 echo "$STATUS $EXIT_CODE" > /tmp/notify.out
 EOF
@@ -320,25 +346,30 @@ EOF
       echo "POST_UPGRADE_SERVICES=su-test-active"
       echo "POST_UPGRADE_SETTLE_SECONDS=0"
       cat
-    } > /etc/default/safe-upgrade
+    } >/etc/default/safe-upgrade
   }
   systemctl daemon-reload
 
   begin "U1 the shipped service and timer pass systemd-analyze verify"
-  OUT=$(systemd-analyze verify "$UNITDIR/safe-upgrade.service" "$UNITDIR/safe-upgrade.timer" 2>&1); RC=$?
+  OUT=$(systemd-analyze verify "$UNITDIR/safe-upgrade.service" "$UNITDIR/safe-upgrade.timer" 2>&1)
+  RC=$?
   assert_rc 0
   end
 
   begin "U2 the timer's OnCalendar expression is valid"
   cal=$(sed -n 's/^OnCalendar=//p' "$UNITDIR/safe-upgrade.timer")
-  OUT=$(systemd-analyze calendar "$cal" 2>&1); RC=$?
+  OUT=$(systemd-analyze calendar "$cal" 2>&1)
+  RC=$?
   assert_rc 0
   assert_out "Next elapse"
   end
 
   begin "U3 the service runs the script to success, reads /etc/default/safe-upgrade, and notifies"
-  reset_state; sim_two_upgrades; write_default </dev/null
-  systemctl start safe-upgrade.service; RC=$?
+  reset_state
+  sim_two_upgrades
+  write_default </dev/null
+  systemctl start safe-upgrade.service
+  RC=$?
   OUT=$(journalctl -u safe-upgrade.service --no-pager -o cat 2>&1)
   assert_rc 0
   [ "$(unit_prop safe-upgrade.service Result)" = success ] || fail "Result is not success"
@@ -349,8 +380,11 @@ EOF
   end
 
   begin "U4 the service fails (and notifies) when a monitored unit is down"
-  reset_state; sim_two_upgrades; write_default <<<"POST_UPGRADE_SERVICES=su-test-failed"
-  systemctl start safe-upgrade.service 2>/dev/null; RC=$?
+  reset_state
+  sim_two_upgrades
+  write_default <<<"POST_UPGRADE_SERVICES=su-test-failed"
+  systemctl start safe-upgrade.service 2>/dev/null
+  RC=$?
   OUT=$(journalctl -u safe-upgrade.service --no-pager -o cat 2>&1)
   [ "$RC" -ne 0 ] || fail "systemctl start should report the failed run"
   [ "$(unit_prop safe-upgrade.service Result)" = exit-code ] || fail "Result is not exit-code"
@@ -360,7 +394,9 @@ EOF
   end
 
   begin "U5 stopping the service mid-upgrade leaves a finalised 'failed' record, not 'running'"
-  reset_state; sim_two_upgrades; write_default <<<"FAKE_APT_SLOW=30"
+  reset_state
+  sim_two_upgrades
+  write_default <<<"FAKE_APT_SLOW=30"
   systemctl start --no-block safe-upgrade.service
   for _ in $(seq 1 60); do
     [ -n "$(real_apt_calls 'full-upgrade')" ] && break

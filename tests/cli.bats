@@ -82,4 +82,3 @@ load test_helper
   [ "$status" -eq 1 ]
   [[ "$output" == *"Debian/Ubuntu only"* ]]
 }
-

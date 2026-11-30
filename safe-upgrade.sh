@@ -140,10 +140,13 @@ partial_inventory=0
 declare -a PROTECTED_EFFECTIVE=()
 
 # ---------- helpers ----------
-log()  { printf '%s [%s] %s\n' "$(date '+%F %T')" "$1" "${*:2}"; }
+log() { printf '%s [%s] %s\n' "$(date '+%F %T')" "$1" "${*:2}"; }
 info() { log INFO "$@"; }
 warn() { log WARN "$@" >&2; }
-die()  { log ERROR "$@" >&2; exit 1; }
+die() {
+  log ERROR "$@" >&2
+  exit 1
+}
 
 usage() {
   cat <<'EOF'
@@ -243,8 +246,8 @@ write_package_snapshot() {
   local target=$1
   # Only fully installed ('ii') packages, so config-files ('rc') leftovers are
   # not mistaken for still-present packages.
-  dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${Version}\n' \
-    | awk -F'\t' '$1 ~ /^ii/ {print $2"\t"$3}' | sort > "$target"
+  dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${Version}\n' |
+    awk -F'\t' '$1 ~ /^ii/ {print $2"\t"$3}' | sort >"$target"
 }
 
 run_notify() { # status_text exit_code
@@ -253,9 +256,9 @@ run_notify() { # status_text exit_code
     runner=(timeout -k 5s 30s)
   fi
   env STATUS="$1" EXIT_CODE="$2" LOG_FILE="$LOG_FILE" \
-      HOST="$(hostname 2>/dev/null || echo unknown)" \
-      DRIFT_COUNT="$drift_count" REBOOT_PENDING="$reboot_pending" \
-      "${runner[@]+"${runner[@]}"}" bash -o pipefail -ec "$NOTIFY_CMD" 9>&-
+    HOST="$(hostname 2>/dev/null || echo unknown)" \
+    DRIFT_COUNT="$drift_count" REBOOT_PENDING="$reboot_pending" \
+    "${runner[@]+"${runner[@]}"}" bash -o pipefail -ec "$NOTIFY_CMD" 9>&-
 }
 
 on_exit() {
@@ -267,8 +270,8 @@ on_exit() {
   # Complete the package inventory on ordinary failures where possible. A SIGKILL
   # or power loss cannot run this handler; the next invocation detects stale state.
   if [ -n "$before" ] && [ -f "$before" ] && [ -n "$after" ] && [ ! -e "$after" ]; then
-    if write_package_snapshot "$after.partial" 2>/dev/null \
-       && mv -f -- "$after.partial" "$after" 2>/dev/null; then
+    if write_package_snapshot "$after.partial" 2>/dev/null &&
+      mv -f -- "$after.partial" "$after" 2>/dev/null; then
       partial_inventory=1
     else
       rm -f -- "$after.partial" 2>/dev/null
@@ -280,11 +283,11 @@ on_exit() {
 
   if [ -n "$run_status" ]; then
     if [ "$rc" -eq 0 ]; then
-      printf 'success %s\n' "$(date +%s)" > "$run_status.tmp" 2>/dev/null \
-        && mv -f -- "$run_status.tmp" "$run_status" 2>/dev/null
+      printf 'success %s\n' "$(date +%s)" >"$run_status.tmp" 2>/dev/null &&
+        mv -f -- "$run_status.tmp" "$run_status" 2>/dev/null
     else
-      printf 'failed:%s %s\n' "$rc" "$(date +%s)" > "$run_status.tmp" 2>/dev/null \
-        && mv -f -- "$run_status.tmp" "$run_status" 2>/dev/null
+      printf 'failed:%s %s\n' "$rc" "$(date +%s)" >"$run_status.tmp" 2>/dev/null &&
+        mv -f -- "$run_status.tmp" "$run_status" 2>/dev/null
     fi
   fi
   if [ -n "$marker" ]; then rm -f -- "$marker" 2>/dev/null; fi
@@ -317,8 +320,8 @@ on_exit() {
       notify_wanted=1
     elif [ "$NOTIFY_ON" = always ]; then
       notify_wanted=1
-    elif [ "$NOTIFY_ON" = attention ] \
-         && { [ "$drift_count" -gt 0 ] || [ "$reboot_pending" -eq 1 ]; }; then
+    elif [ "$NOTIFY_ON" = attention ] &&
+      { [ "$drift_count" -gt 0 ] || [ "$reboot_pending" -eq 1 ]; }; then
       notify_wanted=1
     fi
     if [ "$notify_wanted" -eq 1 ]; then
@@ -347,16 +350,16 @@ apt_version_check() {
   local version
   version=$(apt-get --version | sed -n '1s/^apt \([^ ]*\).*/\1/p')
   [ -n "$version" ] || die "Could not determine APT version."
-  dpkg --compare-versions "$version" ge 1.9.11 \
-    || die "APT $version is too old; this script requires apt >= 1.9.11 for lock timeouts."
+  dpkg --compare-versions "$version" ge 1.9.11 ||
+    die "APT $version is too old; this script requires apt >= 1.9.11 for lock timeouts."
 }
 
 can_inhibit() {
   if [ -z "$INHIBIT_OK" ]; then
     # Probe the exact inhibition set used by run_apt. Containers/chroots may not
     # have a working logind; in that case continue without inhibition.
-    if command -v systemd-inhibit >/dev/null 2>&1 && [ -d /run/systemd/system ] \
-       && systemd-inhibit --what=shutdown:sleep --who=safe-upgrade --why=probe true 9>&- 2>/dev/null; then
+    if command -v systemd-inhibit >/dev/null 2>&1 && [ -d /run/systemd/system ] &&
+      systemd-inhibit --what=shutdown:sleep --who=safe-upgrade --why=probe true 9>&- 2>/dev/null; then
       INHIBIT_OK=yes
     else
       INHIBIT_OK=no
@@ -378,8 +381,8 @@ _report_boot_space_recovery() {
   warn "Free space on $BOOT_DIR is insufficient. Candidate kernels on disk:"
   find "$BOOT_DIR" -maxdepth 1 -type f -name 'vmlinuz-*' -printf '    %f\n' 2>/dev/null >&2 || true
   warn "Installed linux-image packages (newest first):"
-  dpkg-query -W -f='${binary:Package}\t${Version}\n' 'linux-image-*' 2>/dev/null \
-    | sort -k2 -V -r | head -n 10 | sed 's/^/    /' >&2 || true
+  dpkg-query -W -f='${binary:Package}\t${Version}\n' 'linux-image-*' 2>/dev/null |
+    sort -k2 -V -r | head -n 10 | sed 's/^/    /' >&2 || true
   warn "To free space manually, purge an OLD kernel package (and matching modules), e.g.:"
   warn "  apt-get --purge remove linux-image-<old-version> linux-modules-<old-version>"
   warn "Do NOT remove the running kernel: $(uname -r)"
@@ -403,8 +406,8 @@ check_space() { # path minimum_mb
     mountpoint -q "$mp" || die "$mp is configured as a mountpoint but is not mounted."
   fi
 
-  if [ "$mp" = "$BOOT_DIR" ] && command -v mountpoint >/dev/null 2>&1 \
-     && ! mountpoint -q "$mp" 2>/dev/null; then
+  if [ "$mp" = "$BOOT_DIR" ] && command -v mountpoint >/dev/null 2>&1 &&
+    ! mountpoint -q "$mp" 2>/dev/null; then
     info "$mp is not a separate mount; checking the containing filesystem instead."
   fi
 
@@ -439,9 +442,9 @@ check_space() { # path minimum_mb
 }
 
 check_all_space() {
-  check_space /            "$MIN_FREE_MB"
-  check_space /var         "$MIN_FREE_MB"
-  check_space "$BOOT_DIR"  "$MIN_BOOT_MB"
+  check_space / "$MIN_FREE_MB"
+  check_space /var "$MIN_FREE_MB"
+  check_space "$BOOT_DIR" "$MIN_BOOT_MB"
 }
 
 # With a read-only /boot, refuse plans that install/remove boot-related
@@ -459,9 +462,10 @@ boot_plan_ok() { # simulation_output
 matches_package_pattern() { # package_name pattern
   local name=${1%%:*} pattern=${2%%:*}
   case "$pattern" in
-    *'*'*|*'?'*|*'['*)
+    *'*'* | *'?'* | *'['*)
       # shellcheck disable=SC2053 # unquoted on purpose: glob match
-      [[ "$name" == $pattern ]] ;;
+      [[ "$name" == $pattern ]]
+      ;;
     *) [[ "$name" == "$pattern" ]] ;;
   esac
 }
@@ -663,13 +667,13 @@ reboot_allowed_by_interval() {
   fi
 
   [ -f "$file" ] || return 0
-  IFS= read -r last < "$file" || last=""
+  IFS= read -r last <"$file" || last=""
   if ! [[ "$last" =~ ^[0-9]{1,12}$ ]]; then
     warn "Cannot parse $file; refusing automatic reboot. Delete the file to re-enable."
     return 1
   fi
   now=$(date +%s)
-  age=$(( now - 10#$last ))
+  age=$((now - 10#$last))
   if [ "$age" -lt "$REBOOT_MIN_INTERVAL" ]; then
     warn "Last automatic reboot was ${age}s ago (< REBOOT_MIN_INTERVAL=${REBOOT_MIN_INTERVAL}s); not rebooting again automatically."
     return 1
@@ -679,7 +683,7 @@ reboot_allowed_by_interval() {
 
 record_auto_reboot() {
   local file="$STATE_DIR/last-auto-reboot"
-  if printf '%s\n' "$(date +%s)" > "$file.tmp" && mv -f -- "$file.tmp" "$file"; then
+  if printf '%s\n' "$(date +%s)" >"$file.tmp" && mv -f -- "$file.tmp" "$file"; then
     :
   else
     warn "Could not record the automatic-reboot timestamp in $file."
@@ -714,12 +718,12 @@ refresh_package_lists() {
     update_opts=(--error-on=any "${update_opts[@]}")
   fi
 
-  output_file=$(mktemp "${TMPDIR:-/tmp}/safe-upgrade-update.XXXXXX") \
-    || die "Cannot create a temp file for apt-get update output."
+  output_file=$(mktemp "${TMPDIR:-/tmp}/safe-upgrade-update.XXXXXX") ||
+    die "Cannot create a temp file for apt-get update output."
 
-  for ((attempt=1; attempt<=UPDATE_ATTEMPTS; attempt++)); do
+  for ((attempt = 1; attempt <= UPDATE_ATTEMPTS; attempt++)); do
     info "Refreshing package lists (attempt $attempt/$UPDATE_ATTEMPTS)"
-    : > "$output_file"
+    : >"$output_file"
     if run_apt update "${update_opts[@]}" 2>&1 | tee "$output_file"; then
       rc=0
     else
@@ -762,11 +766,11 @@ check_previous_runs() {
   local f content unresolved=0 unresolved_list=""
   local -a files=()
   shopt -s nullglob
-  files=( "$STATE_DIR"/run-*.status )
+  files=("$STATE_DIR"/run-*.status)
   shopt -u nullglob
   for f in "${files[@]+"${files[@]}"}"; do
     content=""
-    IFS= read -r content < "$f" || content=""
+    IFS= read -r content <"$f" || content=""
     if [[ -z "$content" ]] || [[ "$content" == running* ]]; then
       warn "Found an unresolved prior run record: $f ($content)"
       unresolved=1
@@ -782,8 +786,8 @@ rotate_state() {
   local f
   local -a snapshots=() statuses=()
   shopt -s nullglob
-  snapshots=( "$STATE_DIR"/packages-*.before )
-  statuses=(  "$STATE_DIR"/run-*.status )
+  snapshots=("$STATE_DIR"/packages-*.before)
+  statuses=("$STATE_DIR"/run-*.status)
   shopt -u nullglob
 
   # Retain the 20 newest completed snapshot pairs. Never delete incomplete evidence.
@@ -792,7 +796,7 @@ rotate_state() {
       [ -n "$f" ] || continue
       [ -f "${f%.before}.after" ] || continue
       rm -f -- "$f" "${f%.before}.after"
-    done < <(printf '%s\n' "${snapshots[@]}" | sort | head -n "$(( ${#snapshots[@]} - 20 ))")
+    done < <(printf '%s\n' "${snapshots[@]}" | sort | head -n "$((${#snapshots[@]} - 20))")
   fi
 
   # Retain the 20 newest run-status files (the current run is the newest and
@@ -801,7 +805,7 @@ rotate_state() {
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       rm -f -- "$f" "${f}.tmp"
-    done < <(printf '%s\n' "${statuses[@]}" | sort | head -n "$(( ${#statuses[@]} - 20 ))")
+    done < <(printf '%s\n' "${statuses[@]}" | sort | head -n "$((${#statuses[@]} - 20))")
   fi
 
   # Sweep orphaned temporary files and stale markers.
@@ -819,11 +823,11 @@ begin_mutation() {
   if [ -n "$PRE_UPGRADE_HOOK" ]; then
     info "Running pre-upgrade hook (timeout ${PRE_UPGRADE_TIMEOUT}s)"
     if command -v timeout >/dev/null 2>&1; then
-      with_clean_umask timeout -k 10s "${PRE_UPGRADE_TIMEOUT}s" bash -o pipefail -ec "$PRE_UPGRADE_HOOK" \
-        || die "PRE_UPGRADE_HOOK failed or timed out after ${PRE_UPGRADE_TIMEOUT}s; aborting before package changes."
+      with_clean_umask timeout -k 10s "${PRE_UPGRADE_TIMEOUT}s" bash -o pipefail -ec "$PRE_UPGRADE_HOOK" ||
+        die "PRE_UPGRADE_HOOK failed or timed out after ${PRE_UPGRADE_TIMEOUT}s; aborting before package changes."
     else
-      with_clean_umask bash -o pipefail -ec "$PRE_UPGRADE_HOOK" \
-        || die "PRE_UPGRADE_HOOK failed; aborting before package changes."
+      with_clean_umask bash -o pipefail -ec "$PRE_UPGRADE_HOOK" ||
+        die "PRE_UPGRADE_HOOK failed; aborting before package changes."
     fi
   fi
 
@@ -832,7 +836,7 @@ begin_mutation() {
   after="$STATE_DIR/packages-$stamp.after"
   marker="$STATE_DIR/marker-$stamp"
   run_status="$STATE_DIR/run-$stamp.status"
-  printf 'running pid=%s started=%s\n' "$$" "$(date +%s)" > "$run_status"
+  printf 'running pid=%s started=%s\n' "$$" "$(date +%s)" >"$run_status"
   chmod 0640 "$run_status"
   write_package_snapshot "$before"
   touch "$marker"
@@ -848,10 +852,10 @@ unit_is_healthy() { # unit
     type="" rae="" active="" sub=""
     while IFS='=' read -r key val; do
       case "$key" in
-        Type)            type=$val ;;
+        Type) type=$val ;;
         RemainAfterExit) rae=$val ;;
-        ActiveState)     active=$val ;;
-        SubState)        sub=$val ;;
+        ActiveState) active=$val ;;
+        SubState) sub=$val ;;
       esac
     done < <(systemctl show -p Type -p RemainAfterExit -p ActiveState -p SubState "$unit" 2>/dev/null)
     # A unit that is genuinely starting gets up to 30s; a restart loop does not.
@@ -864,21 +868,25 @@ unit_is_healthy() { # unit
   done
 
   case "$active" in
-    active|reloading)
-      return 0 ;;
+    active | reloading)
+      return 0
+      ;;
     failed)
       warn "Post-upgrade service is in failed state: $unit"
-      return 1 ;;
+      return 1
+      ;;
     activating)
       warn "Post-upgrade service is not stable (state: $active/$sub): $unit"
-      return 1 ;;
+      return 1
+      ;;
     *)
       # Oneshot units without RemainAfterExit are normally 'inactive' on success.
       if [ "$type" = oneshot ] && [ "$rae" != yes ]; then
         return 0
       fi
       warn "Post-upgrade service is not active (state: ${active:-unknown}/${sub:-unknown}): $unit"
-      return 1 ;;
+      return 1
+      ;;
   esac
 }
 
@@ -929,8 +937,7 @@ handle_reboot() {
       yes)
         if reboot_allowed_by_interval; then do_reboot=1; fi
         ;;
-      no)
-        ;;
+      no) ;;
       auto)
         if [ -t 0 ]; then
           if read -r -t 120 -n 1 -p "Reboot now? (y/N; defaults to no after 120s) " reply; then
@@ -965,43 +972,55 @@ handle_reboot() {
 parse_args() {
   while [ $# -gt 0 ]; do
     case "$1" in
-      --dry-run)   DRY_RUN=1 ;;
-      --reboot)    REBOOT_MODE=yes ;;
+      --dry-run) DRY_RUN=1 ;;
+      --reboot) REBOOT_MODE=yes ;;
       --no-reboot) REBOOT_MODE=no ;;
-      --flatpak)   DO_FLATPAK=1 ;;
-      --snap)      DO_SNAP=1 ;;
-      --clean)     DO_CLEAN=1 ;;
+      --flatpak) DO_FLATPAK=1 ;;
+      --snap) DO_SNAP=1 ;;
+      --clean) DO_CLEAN=1 ;;
       --show-config) SHOW_CONFIG=1 ;;
-      -h|--help)   usage; exit 0 ;;
-      *)           usage >&2; die "Unknown option: $1" ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      *)
+        usage >&2
+        die "Unknown option: $1"
+        ;;
     esac
     shift
   done
 }
 
 preflight() {
-  [ "$EUID" -eq 0 ] || { echo "Run as root (sudo)." >&2; exit 1; }
-  command -v apt-get    >/dev/null 2>&1 || { echo "apt-get not found; Debian/Ubuntu only." >&2; exit 1; }
+  [ "$EUID" -eq 0 ] || {
+    echo "Run as root (sudo)." >&2
+    exit 1
+  }
+  command -v apt-get >/dev/null 2>&1 || {
+    echo "apt-get not found; Debian/Ubuntu only." >&2
+    exit 1
+  }
   command -v dpkg-query >/dev/null 2>&1 || die "dpkg-query not found."
-  command -v flock      >/dev/null 2>&1 || die "flock not found."
+  command -v flock >/dev/null 2>&1 || die "flock not found."
 
   # From here on, configuration/version errors are reported via NOTIFY_CMD.
   NOTIFY_ARMED=1
 
-  validate_uint MAX_REMOVALS                 100000
-  validate_uint MAX_AUTOREMOVALS             100000
-  validate_uint MIN_FREE_MB                  100000000
-  validate_uint MIN_BOOT_MB                  100000000
-  validate_uint PRE_UPGRADE_TIMEOUT          86400
-  validate_uint POST_UPGRADE_SETTLE_SECONDS  3600
-  validate_uint REBOOT_MIN_INTERVAL          31536000
+  validate_uint MAX_REMOVALS 100000
+  validate_uint MAX_AUTOREMOVALS 100000
+  validate_uint MIN_FREE_MB 100000000
+  validate_uint MIN_BOOT_MB 100000000
+  validate_uint PRE_UPGRADE_TIMEOUT 86400
+  validate_uint POST_UPGRADE_SETTLE_SECONDS 3600
+  validate_uint REBOOT_MIN_INTERVAL 31536000
   [ "$PRE_UPGRADE_TIMEOUT" -ge 1 ] || die "PRE_UPGRADE_TIMEOUT must be at least 1."
   case "$NOTIFY_ON" in
-    fail|always|attention) ;;
+    fail | always | attention) ;;
     *) die "NOTIFY_ON must be 'fail', 'always' or 'attention'." ;;
   esac
   case "$NEEDRESTART_MODE" in
-    a|l) ;;
+    a | l) ;;
     *) die "NEEDRESTART_MODE must be 'a' or 'l'." ;;
   esac
   apt_version_check
@@ -1009,18 +1028,18 @@ preflight() {
   # Optional tools are verified BEFORE any package change, so a missing tool is a
   # clear configuration error rather than a failure discovered after the upgrade.
   if [ "$DO_FLATPAK" -eq 1 ]; then
-    command -v flatpak >/dev/null 2>&1 \
-      || die "--flatpak was requested but flatpak is not installed (it is not part of a default Debian/Ubuntu install). Install it with 'apt-get install flatpak' or drop --flatpak."
-    flatpak --version >/dev/null 2>&1 \
-      || die "--flatpak was requested but the flatpak command does not run correctly."
+    command -v flatpak >/dev/null 2>&1 ||
+      die "--flatpak was requested but flatpak is not installed (it is not part of a default Debian/Ubuntu install). Install it with 'apt-get install flatpak' or drop --flatpak."
+    flatpak --version >/dev/null 2>&1 ||
+      die "--flatpak was requested but the flatpak command does not run correctly."
   fi
   if [ "$DO_SNAP" -eq 1 ]; then
-    command -v snap >/dev/null 2>&1 \
-      || die "--snap was requested but snap is not installed (install 'snapd' with 'apt-get install snapd' or drop --snap)."
+    command -v snap >/dev/null 2>&1 ||
+      die "--snap was requested but snap is not installed (install 'snapd' with 'apt-get install snapd' or drop --snap)."
   fi
   if [ "$REBOOT_MODE" = yes ]; then
-    command -v shutdown >/dev/null 2>&1 \
-      || die "--reboot was requested but the shutdown command is not available."
+    command -v shutdown >/dev/null 2>&1 ||
+      die "--reboot was requested but the shutdown command is not available."
   fi
 
   # Create/check privileged paths without following pre-existing symlinks.
@@ -1054,9 +1073,9 @@ acquire_lock() {
   exec 9<>"$LOCK_FILE"
   if ! flock -n 9; then
     NOTIFY_ARMED=0
-    IFS=' ' read -r _ holder_start < "$LOCK_FILE" || holder_start=""
+    IFS=' ' read -r _ holder_start <"$LOCK_FILE" || holder_start=""
     if [[ "$holder_start" =~ ^[0-9]{1,12}$ ]]; then
-      age=$(( $(date +%s) - 10#$holder_start ))
+      age=$(($(date +%s) - 10#$holder_start))
       if [ "$age" -gt "$LOCK_STALE_SECONDS" ]; then
         warn "Another run has held the lock for ${age}s; it may be hung. Check the process and logs."
         die "Upgrade lock appears stale; refusing to start a second package transaction."
@@ -1065,7 +1084,7 @@ acquire_lock() {
     warn "Another safe-upgrade run is already in progress."
     exit 75
   fi
-  printf '%s %s\n' "$$" "$(date +%s)" > "$LOCK_FILE"
+  printf '%s %s\n' "$$" "$(date +%s)" >"$LOCK_FILE"
 }
 
 # ---------- main ----------
@@ -1110,7 +1129,7 @@ main() {
       warn "dpkg is in a broken/interrupted state; a real run would repair it first. Simulation may be unreliable."
     else
       warn "dpkg reports a broken/interrupted state; attempting repair."
-      begin_mutation   # rollback point first: the repair itself is a mutation
+      begin_mutation # rollback point first: the repair itself is a mutation
       with_clean_umask dpkg --configure -a --force-confdef --force-confold
       run_apt check || die "APT dependency check failed after dpkg repair."
     fi
@@ -1196,10 +1215,16 @@ main() {
     if command -v flatpak >/dev/null 2>&1; then
       begin_mutation
       info "Updating Flatpak system/root installation"
-      with_clean_umask flatpak update --system -y --noninteractive \
-        || { warn "Flatpak update failed."; FAILED=1; }
-      with_clean_umask flatpak uninstall --system --unused -y --noninteractive \
-        || { warn "Flatpak unused-runtime cleanup failed."; FAILED=1; }
+      with_clean_umask flatpak update --system -y --noninteractive ||
+        {
+          warn "Flatpak update failed."
+          FAILED=1
+        }
+      with_clean_umask flatpak uninstall --system --unused -y --noninteractive ||
+        {
+          warn "Flatpak unused-runtime cleanup failed."
+          FAILED=1
+        }
     else
       warn "flatpak disappeared during the run; skipping Flatpak update."
       FAILED=1
@@ -1209,7 +1234,10 @@ main() {
     if command -v snap >/dev/null 2>&1; then
       begin_mutation
       info "Refreshing Snap packages (Snap may restart services during refresh)."
-      with_clean_umask snap refresh || { warn "Snap refresh failed."; FAILED=1; }
+      with_clean_umask snap refresh || {
+        warn "Snap refresh failed."
+        FAILED=1
+      }
     else
       warn "snap disappeared during the run; skipping Snap refresh."
       FAILED=1

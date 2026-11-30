@@ -16,9 +16,9 @@ sh_run() {
 
 # Create a fake kernel in the fake /boot: mk_kernel <release> [noinitrd]
 mk_kernel() {
-  : > "$TEST_BOOT_DIR/vmlinuz-$1"
+  : >"$TEST_BOOT_DIR/vmlinuz-$1"
   if [ "${2-}" != noinitrd ]; then
-    : > "$TEST_BOOT_DIR/initrd.img-$1"
+    : >"$TEST_BOOT_DIR/initrd.img-$1"
   fi
 }
 
