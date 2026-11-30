@@ -27,8 +27,11 @@ jobs:
       - name: Install shfmt
         env:
           SHFMT_VERSION: "3.8.0"
+          SHFMT_SHA256: "27b3c6f9d9592fc5b4856c341d1ff2c88856709b9e76469313642a1d7b558fe0"
         run: |
-          curl -fsSL -o shfmt "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_amd64"
+          curl -fsSL --retry 3 --retry-all-errors -o shfmt \
+            "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_amd64"
+          echo "${SHFMT_SHA256}  shfmt" | sha256sum -c -
           chmod +x shfmt
           sudo mv shfmt /usr/local/bin/shfmt
 

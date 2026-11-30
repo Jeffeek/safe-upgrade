@@ -7,6 +7,13 @@ on:
 permissions:
   contents: read
 
+# Releases must not cancel each other; a newer waiting run replaces an older
+# waiting one. The "-caller" suffix keeps this group distinct from the reusable
+# ci.yml's group (inside a called workflow github.workflow is still "Release").
+concurrency:
+  group: ${{ github.workflow }}-caller-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
