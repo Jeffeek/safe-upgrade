@@ -20,6 +20,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
 
@@ -31,38 +32,17 @@ jobs:
           chmod +x shfmt
           sudo mv shfmt /usr/local/bin/shfmt
 
-      - name: shfmt
-        run: make fmt-check
-
-      - name: File hygiene (shebang, line endings)
-        run: |
-          set -eu
-          first=$(head -n 1 safe-upgrade.sh)
-          [ "$first" = "#!/usr/bin/env bash" ] || { echo "::error file=safe-upgrade.sh,line=1::shebang must be the first line (found: $first)"; exit 1; }
-          if grep -rIl $'\r' --include='*.sh' --include='*.bash' --include='*.bats' --include='*.yml' --include='*.md' --include='Makefile' . ; then
-            echo "::error::CRLF line endings found in the files listed above"; exit 1
-          fi
-
-      - name: Syntax check
-        run: |
-          bash -n safe-upgrade.sh
-          bash -n tests/integration/container-test.sh
-          bash -n tests/integration/systemd-test.sh
-          bash -n contrib/hooks/pre-upgrade-snapshot.sh
-
-      - name: ShellCheck
+      - name: Lint (hygiene, bash -n, shellcheck, shfmt)
+        # Single source of truth: `make lint` is what contributors run locally.
         # ShellCheck is preinstalled on GitHub's Ubuntu runners.
         run: |
           shellcheck --version
-          shellcheck --severity=warning \
-            safe-upgrade.sh \
-            tests/integration/container-test.sh \
-            tests/integration/systemd-test.sh \
-            contrib/hooks/pre-upgrade-snapshot.sh
+          make lint
 
   unit-tests:
     name: Unit tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -87,6 +67,7 @@ jobs:
     name: Integration (${{ matrix.image }} on ${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     needs: [lint]
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -178,6 +159,7 @@ jobs:
   ci-ok:
     name: CI passed
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     if: always()
     needs: [lint, unit-tests, integration, systemd, raspios]
     steps:

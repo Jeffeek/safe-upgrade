@@ -1,6 +1,8 @@
 # safe-upgrade
 
 [![CI](https://github.com/Jeffeek/safe-upgrade/actions/workflows/ci.yml/badge.svg)](https://github.com/Jeffeek/safe-upgrade/actions/workflows/ci.yml)
+[![Scorecard](https://api.scorecard.dev/projects/github.com/Jeffeek/safe-upgrade/badge)](https://scorecard.dev/viewer/?uri=github.com/Jeffeek/safe-upgrade)
+[![zizmor](https://github.com/Jeffeek/safe-upgrade/actions/workflows/zizmor.yml/badge.svg)](https://github.com/Jeffeek/safe-upgrade/actions/workflows/zizmor.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Status: beta](https://img.shields.io/badge/status-beta-orange.svg)
 
@@ -500,9 +502,18 @@ tests/
   integration/
     container-test.sh              end-to-end tests, run inside a disposable container
     systemd-test.sh                real-systemd tests (disposable VM only)
-.github/workflows/ci.yml           lint + test matrix + Docker integration
-.github/workflows/release.yml      tag-triggered release (runs CI first)
-Makefile                           make lint | test | integration | check
+.github/workflows/
+  ci.yml                           lint + unit matrix + Docker/systemd/Pi integration
+  release.yml                      tag-triggered release (runs CI first)
+  jactionlint.yml                  static analysis of the workflows themselves
+  links.yml                        Markdown link checker (lychee)
+  zizmor.yml                       workflow security audit (zizmor)
+  scorecard.yml                    OpenSSF Scorecard supply-chain audit
+.github/dependabot.yml             weekly, grouped GitHub Actions bumps
+.github/ISSUE_TEMPLATE/            bug report / feature request forms
+Makefile                           make lint | fmt | fmt-check | test | integration | check
+.editorconfig, .gitattributes      LF line endings and indent rules
+CHANGELOG.md, SECURITY.md, LICENSE
 ```
 
 ### Running the tests locally
@@ -539,14 +550,21 @@ The tests were also checked by deliberately breaking the script in small ways (f
 
 | Job | Where | Purpose |
 | --- | --- | --- |
-| Lint | `ubuntu-24.04` | Shebang and line-ending check, `bash -n`, ShellCheck |
+| Lint | `ubuntu-24.04` | `make lint`: shebang and line-ending hygiene, `bash -n`, ShellCheck, `shfmt` |
 | Unit tests | `ubuntu-22.04`, `ubuntu-24.04`, `ubuntu-24.04-arm`, `ubuntu-26.04`, `ubuntu-26.04-arm` | Same tests on amd64 and arm64 (Raspberry Pi class CPUs), once as a normal user and once as root |
 | Integration | `ubuntu-24.04` and `ubuntu-24.04-arm` x `debian:12`, `debian:13`, `ubuntu:22.04`, `ubuntu:24.04`, `ubuntu:26.04` | The end-to-end tests in 10 containers |
 | CI passed | `ubuntu-24.04` | One aggregate check to require in branch protection |
 | Real systemd | ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm | Integration systemd tests |
 | Raspberry Pi OS (arm64) | `ubuntu-22.04` host, arm64 emulated via qemu-user | The offline integration phase on a real Pi OS userland (genuine `apt`/`dpkg`/`apt-mark` and the Pi `/boot` + `/lib/modules` layout). The kernel is the host runner's, so the Pi reboot path is *not* exercised here. |
 
-CI runs on pushes to `main`, on pull requests, on demand, and **weekly**, so a change in a distribution's APT or dpkg behaviour is noticed even when the repository is quiet. Dependabot keeps the GitHub Actions versions current.
+The script itself is validated by the jobs above. Separate workflows guard the
+repository plumbing: **jactionlint** statically checks the workflow files,
+**zizmor** audits them for security issues (script injection, over-privileged
+tokens), **scorecard** runs the OpenSSF supply-chain audit, and **links**
+checks the Markdown links. All third-party actions are pinned by commit SHA and
+kept current by Dependabot (grouped into one weekly PR).
+
+CI runs on pushes to `main`, on pull requests, on demand, and **weekly**, so a change in a distribution's APT or dpkg behaviour is noticed even when the repository is quiet.
 
 ### What is *not* covered
 
