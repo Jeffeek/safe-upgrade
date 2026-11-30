@@ -33,7 +33,11 @@ lint: hygiene fmt-check
 # Shebang on line 1 and no CRLF line endings (the shebang and bash both break on \r).
 hygiene:
 	@first=$$(head -n 1 $(SCRIPT)); \
-	[ "$$first" = '#!/usr/bin/env bash' ] || { echo "$(SCRIPT): shebang must be line 1 (found: $$first)"; exit 1; }
+	if [ "$$first" != '#!/usr/bin/env bash' ]; then \
+	  echo "$(SCRIPT): shebang must be line 1; first line bytes:"; \
+	  head -n 1 $(SCRIPT) | od -c | head -n 2; \
+	  exit 1; \
+	fi
 	@if grep -rIl $$'\r' --include='*.sh' --include='*.bash' --include='*.bats' \
 	    --include='*.yml' --include='*.yaml' --include='*.md' --include='Makefile' . ; then \
 	  echo "CRLF line endings found in the files listed above"; exit 1; \
