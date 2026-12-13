@@ -4,9 +4,37 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
 
-## [Unreleased]
+## [0.3.0]
 
-### Added
+### Security
+
+- Autoremove is re-simulated and re-checked against the removal guard right
+  before it runs. Previously, when autoremove was the first mutation, its guard
+  ran before the pre-upgrade hook and package snapshot, so APT state could
+  change in between and the unchecked plan could remove protected packages or
+  exceed `MAX_AUTOREMOVALS`.
+- The read-only `/boot` check now also applies to autoremove, so old kernel or
+  bootloader packages are no longer removed while `/boot` is read-only.
+- Reboot detection on non-Debian kernel release names (for example Raspberry
+  Pi OS) now also catches a kernel replaced in place under the same release
+  name: a pending reboot is reported when a dpkg package owning the running
+  kernel's module tree was installed after boot. DKMS/depmod rebuilds do not
+  trigger it.
+- An existing state directory writable by group or others is now refused, and
+  the automatic-reboot timestamp is written via `mktemp`, so a planted
+  `last-auto-reboot.tmp` symlink can no longer redirect a root write.
+  **Upgrade note:** a looser `/var/lib/safe-upgrade` now stops the run; fix it
+  once with `chmod 0750 /var/lib/safe-upgrade`.
+- The log file is opened once and verified (same inode as the path, regular
+  file, single link, root-owned); `chown`, `chmod` and `tee` then work through
+  that descriptor instead of reopening the path, closing a symlink-swap race
+  between the preflight check and logging. A missing log is created with
+  `O_EXCL`, never through a symlink.
+- CI: every `actions/checkout` step now sets `persist-credentials: false`.
+
+## [0.2.0]
+
+### Added (0.2.0)
 
 - `--show-config`: prints the effective configuration (every environment
   override and the key paths) and exits. Does not require root, changes nothing,
@@ -21,36 +49,6 @@ and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
   `apt`/`dpkg`/`apt-mark` behaviour and the Pi `/boot` + `/lib/modules` layout.
   The job runs on the host kernel, so the Pi reboot-detection path is not
   exercised there (it remains covered by the `FAKE_KERNEL` unit tests).
-
-### Changed
-
-- Documentation now states the scope plainly: the core is an apt/dpkg upgrader
-  (Debian/Ubuntu and close derivatives) and will not become a generic
-  multi-distro tool, because its safety comes from being apt-specific. The
-  optional `--flatpak`/`--snap` refreshes are best-effort extras with no guards.
-  For security-only updates it continues to point at `unattended-upgrades`.
-- `contrib/systemd/safe-upgrade.default` now documents every supported
-  environment override (commented), so the config file is self-describing.
-- `make lint` and the CI lint step now also ShellCheck `systemd-test.sh` and the
-  contrib snapshot hook; `make test` and the CI unit-test jobs now run
-  `tests/hooks.bats`.
-- CI now also tests on Ubuntu 26.04 (amd64 and arm64) across the unit, systemd
-  and Docker integration matrices, and the Docker integration adds an
-  `ubuntu:26.04` image. `make integration` picks it up by default too.
-
-### Fixed
-
-- Documentation: corrected the `systemd-test.sh` path in the repository layout,
-  removed a stray editing artifact in the reboot-handling section, de-duplicated
-  the systemd scheduling commands, and aligned the CI table's runner labels with
-  the pinned `ubuntu-24.04` jobs.
-- Removed a dead no-op line from `refresh_package_lists`, and an unused loop
-  variable in `systemd-test.sh` flagged once it was added to ShellCheck.
-
-## [0.2.0] - 2026-11-16
-
-### Added
-
 - Reboot detection for kernels with non-Debian release names (for example
   Raspberry Pi OS, `6.6.51+rpt-rpi-v8`): the script now compares the
   `/lib/modules` directories and reports a pending reboot when a newer kernel
@@ -68,8 +66,21 @@ and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
   and the shipped `contrib/systemd` units are now tested against a real systemd
   (Ubuntu 22.04/24.04, amd64 and arm64).
 
-### Changed
+### Changed (0.2.0)
 
+- Documentation now states the scope plainly: the core is an apt/dpkg upgrader
+  (Debian/Ubuntu and close derivatives) and will not become a generic
+  multi-distro tool, because its safety comes from being apt-specific. The
+  optional `--flatpak`/`--snap` refreshes are best-effort extras with no guards.
+  For security-only updates it continues to point at `unattended-upgrades`.
+- `contrib/systemd/safe-upgrade.default` now documents every supported
+  environment override (commented), so the config file is self-describing.
+- `make lint` and the CI lint step now also ShellCheck `systemd-test.sh` and the
+  contrib snapshot hook; `make test` and the CI unit-test jobs now run
+  `tests/hooks.bats`.
+- CI now also tests on Ubuntu 26.04 (amd64 and arm64) across the unit, systemd
+  and Docker integration matrices, and the Docker integration adds an
+  `ubuntu:26.04` image. `make integration` picks it up by default too.
 - Automatic reboot (`--reboot`, and `NOTIFY_ON=attention` notifications) can
   now trigger on Raspberry Pi OS after a kernel update; previously no reboot
   was ever detected there.
@@ -81,13 +92,23 @@ and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
   limitation was narrowed to firmware (EEPROM/bootloader) updates, which still
   have no reliable marker.
 
+### Fixed (0.2.0)
+
+- Documentation: corrected the `systemd-test.sh` path in the repository layout,
+  removed a stray editing artifact in the reboot-handling section, de-duplicated
+  the systemd scheduling commands, and aligned the CI table's runner labels with
+  the pinned `ubuntu-24.04` jobs.
+- Removed a dead no-op line from `refresh_package_lists`, and an unused loop
+  variable in `systemd-test.sh` flagged once it was added to ShellCheck.
+
 ### Dependencies
 
 - `actions/checkout` updated from v4 to v7 (Dependabot).
 
-## [0.1.0] - 2026-11-15
+## [0.1.0]
 
-### Added
+### Added (0.1.0)
+
 - Initial public release of `safe-upgrade.sh`: guarded `apt-get full-upgrade`
   with removal guards, protected packages, lazy rollback hook, lock handling,
   crash detection, post-upgrade service checks, reboot handling and
@@ -99,6 +120,6 @@ and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
   Debian 12/13 and Ubuntu 22.04/24.04, weekly scheduled run, tag-triggered
   release.
 
-[Unreleased]: https://github.com/Jeffeek/safe-upgrade/compare/v0.2.0...HEAD
+[0.3.0]: https://github.com/Jeffeek/safe-upgrade/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Jeffeek/safe-upgrade/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Jeffeek/safe-upgrade/releases/tag/v0.1.0

@@ -99,6 +99,7 @@ LOCK_FILE=/run/safe-upgrade.lock
 BOOT_DIR=/boot
 REBOOT_FLAG=/run/reboot-required
 MODULES_DIR=/lib/modules
+DPKG_INFO_DIR=/var/lib/dpkg/info
 MAX_REMOVALS="${MAX_REMOVALS-5}"
 MAX_AUTOREMOVALS="${MAX_AUTOREMOVALS-15}"
 PROTECTED_PKGS="${PROTECTED_PKGS-openssh-server sudo systemd ufw network-manager netplan.io}"
@@ -212,11 +213,17 @@ safe_path() {
 }
 
 check_owned_root_path() {
-  local path=$1 owner
+  local path=$1 owner mode
   safe_path "$path"
   if [ -e "$path" ]; then
     owner=$(stat -c '%u' -- "$path") || die "Cannot inspect ownership of $path"
     [ "$owner" -eq 0 ] || die "$path must be owned by root."
+    # Anyone who could write into a privileged directory may have planted
+    # entries (for example symlinked *.tmp files) that root later follows.
+    if [ -d "$path" ]; then
+      mode=$(stat -c '%a' -- "$path") || die "Cannot inspect permissions of $path"
+      [ $((8#$mode & 8#022)) -eq 0 ] || die "$path must not be writable by group or others."
+    fi
   fi
 }
 
@@ -590,6 +597,7 @@ guard_removals() { # label simulation_output limit
 # also covers packages that replace the running kernel's directory in place.
 needs_reboot_by_modules() { # running_release
   local running=$1 prefix suffix f name base newest candidates=""
+  running_kernel_replaced "$running" && return 0
   prefix=${running%%[!0-9.]*}
   [ -n "$prefix" ] || return 1
   suffix=${running#"$prefix"}
@@ -611,6 +619,23 @@ needs_reboot_by_modules() { # running_release
   [ -n "$newest" ] || return 1
   [ "$newest" != "$running" ] || return 1
   [ "$(printf '%s\n%s\n' "$running" "$newest" | sort -V | tail -n1)" = "$newest" ]
+}
+
+# Success when a package owning the running kernel's module tree was installed
+# after boot, i.e. the kernel was replaced in place under the same release name.
+# dpkg rewrites a package's .list file on every install/upgrade; DKMS and depmod
+# do not touch it, so module rebuilds do not cause false positives.
+running_kernel_replaced() { # running_release
+  local running=$1 btime f
+  [ -d "$DPKG_INFO_DIR" ] || return 1
+  btime=$(awk '$1 == "btime" {print $2}' /proc/stat 2>/dev/null) || return 1
+  [[ "$btime" =~ ^[0-9]+$ ]] || return 1
+  while IFS= read -r -d '' f; do
+    if grep -qxF -e "/lib/modules/$running" -e "/usr/lib/modules/$running" -- "$f"; then
+      return 0
+    fi
+  done < <(find "$DPKG_INFO_DIR" -maxdepth 1 -name '*.list' -newermt "@$btime" -print0 2>/dev/null)
+  return 1
 }
 
 # Return success when a reboot is needed. Kernels are only compared within the
@@ -682,10 +707,14 @@ reboot_allowed_by_interval() {
 }
 
 record_auto_reboot() {
-  local file="$STATE_DIR/last-auto-reboot"
-  if printf '%s\n' "$(date +%s)" >"$file.tmp" && mv -f -- "$file.tmp" "$file"; then
+  local file="$STATE_DIR/last-auto-reboot" tmp=""
+  # mktemp creates the file exclusively (never through a planted symlink); the
+  # *.tmp suffix keeps leftovers covered by rotate_state's sweep.
+  if tmp=$(mktemp --suffix=.tmp -- "$file.XXXXXX") &&
+    printf '%s\n' "$(date +%s)" >"$tmp" && mv -f -- "$tmp" "$file"; then
     :
   else
+    [ -z "$tmp" ] || rm -f -- "$tmp"
     warn "Could not record the automatic-reboot timestamp in $file."
   fi
 }
@@ -1053,11 +1082,28 @@ setup_logging() {
   mkdir -p -- "$STATE_DIR"
   chown root:root "$STATE_DIR"
   chmod 0750 "$STATE_DIR"
-  touch -- "$LOG_FILE"
-  chown root:root "$LOG_FILE"
-  chmod 0640 "$LOG_FILE"
+  # Open the log exactly once and work only through the descriptor, so a symlink
+  # or hard link swapped in after preflight cannot redirect root's writes.
+  # noclobber creates a missing file with O_EXCL (never through a symlink), the
+  # read-only open never creates anything, and /proc/self/fd/N reopens the very
+  # inode that was verified.
+  local fd_id path_id
+  (
+    set -C
+    : >"$LOG_FILE"
+  ) 2>/dev/null || true
+  exec 5<"$LOG_FILE" || die "Cannot open $LOG_FILE."
+  fd_id=$(stat -L -c '%d:%i:%h:%u:%F' /proc/self/fd/5) || die "Cannot inspect $LOG_FILE."
+  path_id=$(stat -c '%d:%i:%h:%u:%F' -- "$LOG_FILE") || die "Cannot inspect $LOG_FILE."
+  [ "$fd_id" = "$path_id" ] && [[ "$fd_id" == *:1:0:regular*file ]] ||
+    die "$LOG_FILE changed or is not a root-owned regular file with a single link; refusing to log to it."
+  exec 6>>/proc/self/fd/5 5<&-
+  chown root:root /proc/self/fd/6
+  chmod 0640 /proc/self/fd/6
   exec 3>&1 4>&2
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  # The process substitution is spawned (inheriting fd 6) before 6>&- closes it
+  # in this shell, so package tools and hooks do not inherit the log descriptor.
+  exec > >(tee -a /dev/fd/6) 2>&1 6>&-
   tee_pid=$!
   logging_enabled=1
 }
@@ -1184,15 +1230,25 @@ main() {
   # Autoremove has its own fresh simulation and protection set.
   if asim=$(run_apt -s autoremove "${APT_OPTS[@]}" 2>&1); then
     acount=$(grep -Ec '^(Remv|Purg) ' <<<"$asim" || true)
-    if guard_removals "autoremove" "$asim" "$MAX_AUTOREMOVALS"; then
-      if [ "$acount" -gt 0 ]; then
-        begin_mutation
-        info "Removing unneeded dependencies"
-        run_apt "${APT_OPTS[@]}" autoremove
-      fi
-    else
+    if ! guard_removals "autoremove" "$asim" "$MAX_AUTOREMOVALS"; then
       warn "Autoremove skipped by removal guard; review with: apt-get -s autoremove"
       FAILED=1
+    elif ! boot_plan_ok "$asim"; then
+      warn "Autoremove skipped: $BOOT_DIR is read-only and autoremove would remove boot-related packages."
+      FAILED=1
+    elif [ "$acount" -gt 0 ]; then
+      begin_mutation
+      # Re-simulate right before the transaction: begin_mutation may have run
+      # the pre-upgrade hook for minutes while other APT clients changed state.
+      if asim=$(run_apt -s autoremove "${APT_OPTS[@]}" 2>&1) &&
+        guard_removals "final autoremove" "$asim" "$MAX_AUTOREMOVALS" &&
+        boot_plan_ok "$asim"; then
+        info "Removing unneeded dependencies"
+        run_apt "${APT_OPTS[@]}" autoremove
+      else
+        warn "Final autoremove simulation or guard failed; skipping autoremove."
+        FAILED=1
+      fi
     fi
   else
     warn "Autoremove simulation failed; skipping autoremove."
