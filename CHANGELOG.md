@@ -31,6 +31,11 @@ and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
   between the preflight check and logging. A missing log is created with
   `O_EXCL`, never through a symlink.
 - CI: every `actions/checkout` step now sets `persist-credentials: false`.
+- Tests for the security fixes below: in-place kernel reinstall via dpkg file
+  lists (unit), planted `last-auto-reboot.tmp` symlink (unit), autoremove plan
+  changed by the hook, hard-linked log and writable state directory
+  (integration B12b–B12d). Unit tests now sandbox `DPKG_INFO_DIR` instead of
+  reading the host's dpkg database.
 
 ## [0.2.0]
 

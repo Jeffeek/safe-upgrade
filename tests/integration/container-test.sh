@@ -329,6 +329,40 @@ assert_real_apt 'autoremove'
 assert_out "Removing unneeded dependencies"
 end
 
+begin "B12b autoremove is re-checked after the hook (plan changed while it ran)"
+reset_state
+printf '%s\n' 'Remv libunused1 [1.0]' >"$FAKE_APT_AUTOREMOVE_SIM"
+# No upgrades, so autoremove is the first mutation and triggers the hook. The
+# hook stands in for another APT client changing state in the meantime.
+run_script PRE_UPGRADE_HOOK='printf "%s\n" "Remv sudo [1.9]" >"$FAKE_APT_AUTOREMOVE_SIM"' -- --no-reboot
+assert_rc 1
+assert_out "Final autoremove simulation or guard failed"
+assert_no_real_apt 'autoremove'
+end
+
+begin "B12c a hard-linked log file is refused before anything runs"
+reset_state
+sim_two_upgrades
+: >"$LOGF"
+ln "$LOGF" "$LOGF.hardlink"
+run_script -- --no-reboot
+[ "$RC" -ne 0 ] || fail "expected a non-zero exit code"
+assert_out "refusing to log to it"
+assert_no_real_apt 'full-upgrade'
+rm -f "$LOGF.hardlink"
+end
+
+begin "B12d a group/world-writable state directory is refused"
+reset_state
+sim_two_upgrades
+mkdir -p "$STATE"
+chmod 0777 "$STATE"
+run_script -- --no-reboot
+[ "$RC" -ne 0 ] || fail "expected a non-zero exit code"
+assert_out "must not be writable by group or others"
+assert_no_real_apt 'full-upgrade'
+end
+
 begin "B13 --clean runs autoclean"
 reset_state
 run_script -- --no-reboot --clean

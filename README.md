@@ -187,7 +187,7 @@ Invalid values (non-numeric, out of range, bad enum) abort the run with a clear 
 
 ## How a run works
 
-1. **Parse arguments** and **preflight**: root, tools, variable validation, APT version, optional tools (`flatpak`, `snap`, `shutdown`), symlink and ownership checks on log, state and lock paths.
+1. **Parse arguments** and **preflight**: root, tools, variable validation, APT version, optional tools (`flatpak`, `snap`, `shutdown`), symlink and ownership checks on log, state and lock paths (an existing state directory must also not be writable by group or others).
 2. **Logging** starts (not in `--dry-run`): output goes to the terminal and `/var/log/safe-upgrade.log`.
 3. **Lock** (`/run/safe-upgrade.lock`). If another instance holds it, exit 75.
 4. **Space check** on `/`, `/var`, `/boot`.
@@ -198,7 +198,7 @@ Invalid values (non-numeric, out of range, bad enum) abort the run with a clear 
 9. **Guards**: removal count, protected packages, malformed records, read-only `/boot` vs boot-related packages.
 10. `--dry-run` stops here with exit 0.
 11. **If there are upgrades:** run `PRE_UPGRADE_HOOK`, write the "before" inventory, **re-simulate**, re-apply guards, run `full-upgrade`, then `apt-get check`.
-12. **Autoremove:** fresh simulation and guard. Anything above `MAX_AUTOREMOVALS` or touching a protected package is skipped and marks the run as failed.
+12. **Autoremove:** fresh simulation, removal guard and read-only `/boot` check. If autoremove is the first change, the hook and "before" inventory run first and the plan is simulated and checked again right before execution. Anything above `MAX_AUTOREMOVALS`, touching a protected package, or touching boot packages on a read-only `/boot` is skipped and marks the run as failed.
 13. **Optional:** `autoclean`, Flatpak, Snap.
 14. **After any change:** "after" inventory and summary, config drift scan, post-upgrade service checks.
 15. **Reboot handling** and exit.
@@ -216,7 +216,7 @@ A removal is blocked when **any** of these apply:
 - A package owns the **running kernel** image or modules (resolved from disk, plus conventional names as a safety net).
 - The simulation output contains a malformed or unparseable removal record.
 
-When `/boot` is mounted read-only, plans that install or remove `linux-image`, `initramfs-tools`, `grub`, `shim`, `systemd-boot`, `flash-kernel` or `u-boot` packages are refused.
+When `/boot` is mounted read-only, plans that install or remove `linux-image`, `initramfs-tools`, `grub`, `shim`, `systemd-boot`, `flash-kernel` or `u-boot` packages are refused, for both `full-upgrade` and `autoremove`.
 
 ## Rollback point (PRE_UPGRADE_HOOK)
 
@@ -287,6 +287,8 @@ Any flagged unit marks the run as failed (exit 1) and suppresses automatic reboo
 
 A reboot is considered needed when `/run/reboot-required` exists, or when a newer kernel of the **same flavor** as the running one is installed in `/boot` (with an initramfs if the running kernel has one).
 
+For kernels with non-Debian release names (for example Raspberry Pi OS, `6.6.51+rpt-rpi-v8`), it is also needed when `/lib/modules` holds a newer kernel of the same flavor, or when a dpkg package owning the running kernel's module tree was installed after boot (a kernel replaced in place under the same release name). DKMS/depmod rebuilds do not trigger this.
+
 | Mode | Behaviour |
 |---|---|
 | `--reboot` | Schedules `shutdown -r +1` if no step failed and the interval protection allows it. Records the time in `/var/lib/safe-upgrade/last-auto-reboot`. |
@@ -328,7 +330,7 @@ A cron entry also works (`30 3 * * 0 root /usr/local/sbin/safe-upgrade.sh --no-r
 | Path | Purpose |
 | --- | --- |
 | `/var/log/safe-upgrade.log` | Log (mode 0640, root) |
-| `/var/lib/safe-upgrade/` | State directory (mode 0750, root) |
+| `/var/lib/safe-upgrade/` | State directory (mode 0750, root; an existing directory writable by group or others is refused) |
 | `packages-<stamp>.before` / `.after` | Installed package inventories (`name<TAB>version`); last 20 complete pairs kept |
 | `run-<stamp>.status` | `running ...`, `success <epoch>` or `failed:<code> <epoch>`; last 20 kept |
 | `marker-<stamp>` | Temporary marker used for drift detection |
@@ -472,6 +474,7 @@ No packages were changed. Fix the hook (test it standalone as root) or raise `PR
 
 - The script runs as root and executes `PRE_UPGRADE_HOOK` and `NOTIFY_CMD` as shell commands. Only trusted administrators may control its environment, unit files and hook scripts. Keep those files root-owned and not writable by others.
 - It refuses symlinks at its log, state and lock paths and requires them to be root-owned.
+- The log is opened once and verified (same file as the path, regular, single link, root-owned); ownership, permissions and all writes then go through that open descriptor, so a symlink or hard link swapped in later cannot redirect them. Temporary state files are created with `mktemp`.
 - Child processes run with `umask 022` and without the lock file descriptor.
 - `--force-confold` keeps your configuration on conflicts, so security-relevant changes in vendor defaults are not applied automatically; review drift reports.
 
@@ -482,7 +485,7 @@ No packages were changed. Fix the hook (test it standalone as root) or raise `PR
 - **Interruption.** The script traps HUP, INT and TERM but cannot guarantee a clean stop in the middle of `dpkg`. Give systemd units a generous `TimeoutStopSec`.
 - **Flatpak and Snap** are best-effort and have no pre-simulation or guards comparable to APT's.
 - **Drift detection** is an indicator, not a full configuration diff.
-- **Firmware updates on Raspberry Pi OS.** Kernels with non-Debian names are detected by comparing /lib/modules directories. Bootloader/EEPROM firmware updates have no reliable marker, so reboot manually after them.
+- **Firmware updates on Raspberry Pi OS.** Kernels with non-Debian names are detected by comparing `/lib/modules` directories and by checking whether dpkg reinstalled the running kernel's modules after boot. Bootloader/EEPROM firmware updates have no reliable marker, so reboot manually after them.
 - **Distribution upgrades** are out of scope; use release codenames in sources.
 
 ## Development, testing and CI
@@ -537,11 +540,11 @@ The integration script modifies `/var/log`, `/var/lib`, `/run` and `/usr/local/b
 
 | Layer | How | What it covers |
 | --- | --- | --- |
-| Unit (`unit.bats`) | The script is sourced in a throw-away `bash`; `apt-mark`, `dpkg-query`, `uname`, `systemctl` are stubbed | Pattern matching, input validation, removal guards (limits, protected, essential, held, running kernel, malformed records, fail-closed paths), reboot detection and loop protection, state rotation, crash-record detection, inventory diffs, service-health logic, space checks, symlink and ownership checks |
+| Unit (`unit.bats`) | The script is sourced in a throw-away `bash`; `apt-mark`, `dpkg-query`, `uname`, `systemctl` are stubbed | Pattern matching, input validation, removal guards (limits, protected, essential, held, running kernel, malformed records, fail-closed paths), reboot detection (including in-place kernel replacement via dpkg file lists) and loop protection, state rotation, crash-record detection, inventory diffs, service-health logic, space checks, symlink and ownership checks, planted `.tmp` symlink on the reboot record |
 | CLI (`cli.bats`) | The script is executed | `--help`, `--show-config` (incl. not leaking hook/notify contents), unknown options, non-root refusal, non-apt-system refusal, shebang, line endings, syntax |
 | Hooks (`hooks.bats`) | The contrib snapshot hook is run with `SNAPSHOT_DRY_RUN=1` | Input validation (missing/invalid method, volume, size), and the exact LVM/btrfs commands it forms |
 | Integration A | Real `apt-get` in Debian/Ubuntu containers | `--dry-run`, a real run, an immediate second run, `--clean` |
-| Integration B | A scripted fake `apt-get` and `shutdown` | Guards blocking before any change, `--show-config`, hook success/failure/timeout, no snapshot on no-op runs, autoremove guard, lock conflict (exit 75), interrupted-run record, invalid configuration, notifications, reboot scheduling and suppression, SIGTERM handling |
+| Integration B | A scripted fake `apt-get` and `shutdown` | Guards blocking before any change, `--show-config`, hook success/failure/timeout, no snapshot on no-op runs, autoremove guard and its re-check after the hook, hard-linked log and writable state directory refused, lock conflict (exit 75), interrupted-run record, invalid configuration, notifications, reboot scheduling and suppression, SIGTERM handling |
 | Systemd (systemd-test.sh) | Real systemd on GitHub runners; fake apt-get | Unit states for POST_UPGRADE_SERVICES, reboot blocking, the contrib service and timer, stopping the service mid-run. |
 
 The tests were also checked by deliberately breaking the script in small ways (for example ignoring the removal limit, or sorting kernel versions as strings) and confirming that tests fail.

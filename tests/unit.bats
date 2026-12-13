@@ -398,6 +398,34 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
+@test "needs_reboot: Pi-style kernel reinstalled in place after boot (same name) means reboot" {
+  mk_modules 6.6.51+rpt-rpi-v8
+  mk_dpkg_list linux-image-rpi-v8 /lib/modules/6.6.51+rpt-rpi-v8
+  sh_run 'FAKE_KERNEL=6.6.51+rpt-rpi-v8; needs_reboot'
+  [ "$status" -eq 0 ]
+}
+
+@test "needs_reboot: in-place reinstall is also detected under /usr/lib/modules (merged /usr)" {
+  mk_modules 6.6.51+rpt-rpi-v8
+  mk_dpkg_list linux-image-rpi-v8 /usr/lib/modules/6.6.51+rpt-rpi-v8
+  sh_run 'FAKE_KERNEL=6.6.51+rpt-rpi-v8; needs_reboot'
+  [ "$status" -eq 0 ]
+}
+
+@test "needs_reboot: a running-kernel dpkg list older than boot means no reboot" {
+  mk_modules 6.6.51+rpt-rpi-v8
+  mk_dpkg_list linux-image-rpi-v8 /lib/modules/6.6.51+rpt-rpi-v8 old
+  sh_run 'FAKE_KERNEL=6.6.51+rpt-rpi-v8; needs_reboot'
+  [ "$status" -eq 1 ]
+}
+
+@test "needs_reboot: a fresh dpkg list for another kernel does not trigger a reboot" {
+  mk_modules 6.6.51+rpt-rpi-v8
+  mk_dpkg_list linux-image-rpi-2712 /lib/modules/6.6.51+rpt-rpi-2712
+  sh_run 'FAKE_KERNEL=6.6.51+rpt-rpi-v8; needs_reboot'
+  [ "$status" -eq 1 ]
+}
+
 # ---------------------------------------------------------------------------
 # reboot_allowed_by_interval / record_auto_reboot
 # ---------------------------------------------------------------------------
@@ -439,6 +467,15 @@ setup() {
   sh_run 'record_auto_reboot; cat "$STATE_DIR/last-auto-reboot"'
   [ "$status" -eq 0 ]
   [[ "$output" =~ ^[0-9]+$ ]]
+}
+
+@test "record_auto_reboot: a planted last-auto-reboot.tmp symlink is not followed" {
+  echo keep >"$BATS_TEST_TMPDIR/victim"
+  ln -s "$BATS_TEST_TMPDIR/victim" "$TEST_STATE_DIR/last-auto-reboot.tmp"
+  sh_run 'record_auto_reboot; cat "$STATE_DIR/last-auto-reboot"'
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^[0-9]+$ ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/victim")" = keep ]
 }
 
 # ---------------------------------------------------------------------------
