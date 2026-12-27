@@ -13,8 +13,9 @@
 #MAX_REMOVALS=5
 # Maximum packages autoremove may remove.
 #MAX_AUTOREMOVALS=15
-# Extra package names/globs that must never be removed. Essential, Protected,
-# held and running-kernel packages are always protected on top of this.
+# Package names/globs that must never be removed. This REPLACES the default list
+# shown below, so keep the entries you still need when adding your own. Essential,
+# Protected, held and running-kernel packages are always protected on top of this.
 #PROTECTED_PKGS=openssh-server sudo systemd ufw network-manager netplan.io
 
 # --- space checks ---
@@ -27,6 +28,15 @@
 # A tested command run immediately before the first package change. Use a real
 # snapshot (LVM/btrfs/ZFS/hypervisor). See contrib/hooks/pre-upgrade-snapshot.sh.
 #PRE_UPGRADE_HOOK=/usr/local/sbin/pre-upgrade-snapshot.sh
+# Settings for that example hook; it refuses to run without SNAPSHOT_METHOD and
+# the values for the chosen method. It never deletes old snapshots; do that yourself.
+#SNAPSHOT_METHOD=lvm
+#LVM_VOLUME=/dev/vg0/root
+#LVM_SNAPSHOT_SIZE=5G
+# or:
+#SNAPSHOT_METHOD=btrfs
+#BTRFS_SUBVOLUME=/
+#BTRFS_SNAPSHOT_DIR=/.snapshots
 # Seconds (1..86400) before the hook is killed.
 #PRE_UPGRADE_TIMEOUT=600
 

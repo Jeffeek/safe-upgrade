@@ -141,6 +141,7 @@ case "$cmd" in
     else
       echo "FULL-UPGRADE EXECUTED"
       [ -z "${FAKE_APT_SLOW:-}" ] || sleep "$FAKE_APT_SLOW"
+      echo "UPGRADE FINISHED" >> "${FAKE_APT_LOG:-/tmp/fake-apt.log}"
     fi ;;
   autoremove)
     if [ "$sim" -eq 1 ]; then
@@ -393,10 +394,10 @@ EOF
   systemctl reset-failed safe-upgrade.service 2>/dev/null
   end
 
-  begin "U5 stopping the service mid-upgrade leaves a finalised 'failed' record, not 'running'"
+  begin "U5 stopping the service mid-upgrade lets apt finish and leaves a finalised 'failed' record"
   reset_state
   sim_two_upgrades
-  write_default <<<"FAKE_APT_SLOW=30"
+  write_default <<<"FAKE_APT_SLOW=8"
   systemctl start --no-block safe-upgrade.service
   for _ in $(seq 1 60); do
     [ -n "$(real_apt_calls 'full-upgrade')" ] && break
@@ -407,8 +408,23 @@ EOF
   OUT=$(journalctl -u safe-upgrade.service --no-pager -o cat 2>&1)
   rec=$(ls "$STATE"/run-*.status 2>/dev/null | head -n1)
   [ -n "$rec" ] || fail "no run-status record was written"
-  assert_file_has "$rec" '^failed:'
+  assert_file_has "$rec" '^failed:143 '
+  assert_file_has "$FAKE_APT_LOG" '^UPGRADE FINISHED$'
   systemctl reset-failed safe-upgrade.service 2>/dev/null
+  end
+
+  begin "U6 the needrestart drop-in is valid Perl and exempts safe-upgrade.service"
+  OUT=$(perl -e '
+    our %nrconf;
+    do $ARGV[0];
+    die $@ if $@;
+    for my $re (keys %{ $nrconf{override_rc} }) {
+      exit 0 if "safe-upgrade.service" =~ /$re/ && !$nrconf{override_rc}{$re};
+    }
+    die "no matching override\n";
+  ' "$ROOT/contrib/needrestart/safe-upgrade.conf" 2>&1)
+  RC=$?
+  assert_rc 0
   end
 fi
 

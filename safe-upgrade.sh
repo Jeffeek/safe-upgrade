@@ -12,8 +12,9 @@
 # upgrade can still alter the plan. A tested filesystem/VM snapshot hook
 # (PRE_UPGRADE_HOOK) is therefore strongly recommended, not merely optional.
 #
-# Run under a systemd oneshot timer for unattended maintenance. Give the unit a
-# generous TimeoutStopSec; the script traps HUP/INT/TERM but cannot guarantee a
+# Run under a systemd oneshot timer for unattended maintenance. Give the unit
+# KillMode=mixed and a generous TimeoutStopSec, so a stop lets the running
+# apt/dpkg step finish; the script traps HUP/INT/TERM but cannot guarantee a
 # clean shutdown mid-dpkg. Only trusted administrators may set the command
 # hooks or other environment overrides when invoking this root-privileged script.
 #
@@ -24,7 +25,9 @@
 #
 # Rollback point: PRE_UPGRADE_HOOK runs lazily, immediately before the FIRST
 # system mutation (dpkg repair, full-upgrade, autoremove, flatpak, snap). A run
-# that finds nothing to do therefore does not create a snapshot.
+# that finds nothing to do therefore does not create a snapshot. Exception: with
+# --flatpak or --snap the hook always runs, because their pending updates are not
+# simulated first.
 #
 # Note on NEEDRESTART_MODE: the default is 'a' (services are auto-restarted
 # during the upgrade). This interacts with POST_UPGRADE_SERVICES checks and with
@@ -81,7 +84,13 @@
 # before notification is armed).
 #
 # Example logrotate config (/etc/logrotate.d/safe-upgrade):
-#   /var/log/safe-upgrade.log { monthly rotate 6 compress missingok notifempty }
+#   /var/log/safe-upgrade.log {
+#       monthly
+#       rotate 6
+#       compress
+#       missingok
+#       notifempty
+#   }
 #
 # Recommended scheduling: systemd oneshot service + persistent timer, so missed
 # runs can catch up after downtime. A cron example is possible, but cron does not
@@ -251,10 +260,11 @@ with_clean_umask() {
 
 write_package_snapshot() {
   local target=$1
-  # Only fully installed ('ii') packages, so config-files ('rc') leftovers are
-  # not mistaken for still-present packages.
+  # Only fully installed packages (second status letter 'i'), so config-files
+  # ('rc') leftovers are not mistaken for still-present packages. The first letter
+  # is the desired state and may differ: held packages are 'hi'.
   dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${Version}\n' |
-    awk -F'\t' '$1 ~ /^ii/ {print $2"\t"$3}' | sort >"$target"
+    awk -F'\t' '$1 ~ /^.i/ {print $2"\t"$3}' | sort >"$target"
 }
 
 run_notify() { # status_text exit_code
@@ -310,8 +320,6 @@ on_exit() {
       done
       if kill -0 "$tee_pid" 2>/dev/null; then
         tee_hung=1
-        kill -TERM "$tee_pid" 2>/dev/null
-        sleep 1
         kill -KILL "$tee_pid" 2>/dev/null
       fi
       wait "$tee_pid" 2>/dev/null
@@ -346,8 +354,8 @@ trap 'rc=$?; log ERROR "Failed at line $LINENO (exit $rc). See $LOG_FILE" >&2' E
 
 # Behave reasonably on signals: exit with the conventional status so the EXIT
 # trap runs and the run-status file is finalised. Bash defers trap handlers
-# until the current foreground command ends; under systemd the whole cgroup
-# receives the signal, so apt/dpkg are told to stop as well.
+# until the current foreground command ends, so a signal sent only to this shell
+# (systemd with KillMode=mixed) lets the running apt/dpkg step finish first.
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -390,8 +398,9 @@ _report_boot_space_recovery() {
   warn "Installed linux-image packages (newest first):"
   dpkg-query -W -f='${binary:Package}\t${Version}\n' 'linux-image-*' 2>/dev/null |
     sort -k2 -V -r | head -n 10 | sed 's/^/    /' >&2 || true
-  warn "To free space manually, purge an OLD kernel package (and matching modules), e.g.:"
-  warn "  apt-get --purge remove linux-image-<old-version> linux-modules-<old-version>"
+  warn "To free space manually, purge an OLD kernel package, e.g.:"
+  warn "  apt-get --purge remove linux-image-<old-version>"
+  warn "On Ubuntu, also add the matching linux-modules-<old-version>."
   warn "Do NOT remove the running kernel: $(uname -r)"
   warn "Then re-run this script."
 }
@@ -590,35 +599,55 @@ guard_removals() { # label simulation_output limit
   return "$blocked"
 }
 
-# Fallback reboot detection for kernels whose release string is not
-# Debian-style (Raspberry Pi OS, custom kernels). Every kernel package populates
-# /lib/modules/<release>, so a newer directory with the same suffix as the
-# running release (e.g. "+rpt-rpi-v8") means a newer kernel is installed. This
-# also covers packages that replace the running kernel's directory in place.
-needs_reboot_by_modules() { # running_release
-  local running=$1 prefix suffix f name base newest candidates=""
-  running_kernel_replaced "$running" && return 0
-  prefix=${running%%[!0-9.]*}
-  [ -n "$prefix" ] || return 1
-  suffix=${running#"$prefix"}
-  [ -n "$suffix" ] || return 1
-  [ -d "$MODULES_DIR" ] || return 1
+# Print the part of a kernel release after its numeric version, which identifies
+# the flavor. Debian 13 rebuilds of one upstream version add a counter to the
+# distribution tag (6.12.115+deb13-amd64 -> 6.12.115+deb13.1-amd64); drop it, as
+# it is a newer build of the same flavor.
+release_flavor() { # kernel_release
+  local suffix=${1#"${1%%[!0-9.]*}"}
+  if [[ "$suffix" =~ ^(\+deb[0-9]+)\.[0-9]+(-.+)$ ]]; then
+    suffix=${BASH_REMATCH[1]}${BASH_REMATCH[2]}
+  fi
+  printf '%s\n' "$suffix"
+}
 
-  for f in "$MODULES_DIR"/*; do
-    [ -d "$f" ] || continue
-    name=${f##*/}
-    [[ "$name" == [0-9]*"$suffix" ]] || continue
-    base=${name%"$suffix"}
-    if [[ "$base" =~ ^[0-9][0-9.]*$ ]]; then
-      candidates+="$name"$'\n'
-    fi
-  done
+# Success when the newest candidate is newer than the running kernel (not merely
+# different) and bootable: if the running kernel has an initramfs, so must it.
+newer_bootable_kernel() { # running_release newline_separated_candidates
+  local running=$1 candidates=$2 newest
   [ -n "$candidates" ] || return 1
-
   newest=$(printf '%s' "$candidates" | sort -V | tail -n1)
   [ -n "$newest" ] || return 1
   [ "$newest" != "$running" ] || return 1
-  [ "$(printf '%s\n%s\n' "$running" "$newest" | sort -V | tail -n1)" = "$newest" ]
+  [ "$(printf '%s\n%s\n' "$running" "$newest" | sort -V | tail -n1)" = "$newest" ] || return 1
+  if [ -e "$BOOT_DIR/initrd.img-$running" ] && [ ! -e "$BOOT_DIR/initrd.img-$newest" ]; then
+    return 1
+  fi
+  return 0
+}
+
+# Reboot detection for kernels whose release string is not <version>-<abi>-<flavor>
+# (Debian 13, Debian backports, Raspberry Pi OS, custom kernels). Every kernel
+# package populates /lib/modules/<release>, so a newer directory of the same flavor
+# as the running release (e.g. "+deb13-amd64", "+rpt-rpi-v8") means a newer kernel
+# is installed. This also covers packages that replace the running kernel's
+# directory in place.
+needs_reboot_by_modules() { # running_release
+  local running=$1 flavor f name candidates=""
+  running_kernel_replaced "$running" && return 0
+  [[ "$running" == [0-9]* ]] || return 1
+  flavor=$(release_flavor "$running")
+  [ -n "$flavor" ] || return 1
+  [ -d "$MODULES_DIR" ] || return 1
+
+  for f in "$MODULES_DIR"/[0-9]*; do
+    [ -d "$f" ] || continue
+    name=${f##*/}
+    if [ "$(release_flavor "$name")" = "$flavor" ]; then
+      candidates+="$name"$'\n'
+    fi
+  done
+  newer_bootable_kernel "$running" "$candidates"
 }
 
 # Success when a package owning the running kernel's module tree was installed
@@ -643,12 +672,13 @@ running_kernel_replaced() { # running_release
 # amd64/cloud-amd64 kernels do not cause false positives), and a newer kernel
 # without an initramfs (when the running one has one) is not considered bootable.
 needs_reboot() {
-  local running flavor f name base newest candidates=""
+  local running flavor f name base candidates=""
   [ -f "$REBOOT_FLAG" ] && return 0
   running=$(uname -r)
   if ! [[ "$running" =~ ^[0-9][0-9.]*-[0-9]+-(.+)$ ]]; then
-    # Not a Debian/Ubuntu-style release string (for example Raspberry Pi OS:
-    # 6.6.51+rpt-rpi-v8); fall back to the installed module directories.
+    # Not an Ubuntu/Debian 12-style release string (for example Debian 13:
+    # 6.12.115+deb13-amd64, or Raspberry Pi OS: 6.6.51+rpt-rpi-v8); compare the
+    # installed module directories instead.
     needs_reboot_by_modules "$running"
     return
   fi
@@ -664,17 +694,7 @@ needs_reboot() {
       fi
     fi
   done
-  [ -n "$candidates" ] || return 1
-
-  newest=$(printf '%s' "$candidates" | sort -V | tail -n1)
-  [ -n "$newest" ] || return 1
-  [ "$newest" != "$running" ] || return 1
-  # Newest must actually be newer than running (not merely different).
-  [ "$(printf '%s\n%s\n' "$running" "$newest" | sort -V | tail -n1)" = "$newest" ] || return 1
-  if [ -e "$BOOT_DIR/initrd.img-$running" ] && [ ! -e "$BOOT_DIR/initrd.img-$newest" ]; then
-    return 1
-  fi
-  return 0
+  newer_bootable_kernel "$running" "$candidates"
 }
 
 # Reboot-loop protection: refuse when the machine booted recently or the last
@@ -721,15 +741,19 @@ record_auto_reboot() {
 
 # Probe --error-on directly: it is not listed by --help and, in current APT, is
 # accepted only as an option of the 'update' command. The probe runs a real
-# 'apt-get update' against an EMPTY source list and a private lists directory,
-# so it touches nothing; an unknown option makes apt-get exit 100 immediately.
+# 'apt-get update' against an EMPTY source list with private lists and cache
+# directories. APT_CONFIG is read before the host's apt.conf files and redirects
+# them, so the host's APT::Update hooks do not run either. An unknown option makes
+# apt-get exit 100 immediately.
 apt_supports_error_on() {
   local tmp rc=0
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/safe-upgrade-probe.XXXXXX") || return 1
-  mkdir -p -- "$tmp/lists" "$tmp/parts"
-  apt-get update --error-on=any \
+  mkdir -p -- "$tmp/lists" "$tmp/parts" "$tmp/cache"
+  printf 'Dir::Etc::main "/dev/null";\nDir::Etc::parts "%s";\n' "$tmp/parts" >"$tmp/apt.conf"
+  APT_CONFIG="$tmp/apt.conf" apt-get update --error-on=any \
     -o Dir::Etc::sourcelist=/dev/null \
     -o Dir::Etc::sourceparts="$tmp/parts" \
+    -o Dir::Cache="$tmp/cache" \
     -o Dir::State::Lists="$tmp/lists" >/dev/null 2>&1 9>&- || rc=$?
   rm -rf -- "$tmp"
   return "$rc"
@@ -844,7 +868,8 @@ rotate_state() {
 
 # Called before the FIRST mutation of the system. Idempotent. Runs the rollback
 # hook, then records the package inventory and the in-progress run record, so a
-# run that has nothing to do leaves no snapshot behind.
+# run that has nothing to do leaves no snapshot behind. Flatpak and Snap call it
+# unconditionally: whether they have updates is only known by running them.
 begin_mutation() {
   local stamp
   [ "$mutated" -eq 0 ] || return 0
@@ -867,7 +892,7 @@ begin_mutation() {
   run_status="$STATE_DIR/run-$stamp.status"
   printf 'running pid=%s started=%s\n' "$$" "$(date +%s)" >"$run_status"
   chmod 0640 "$run_status"
-  write_package_snapshot "$before"
+  write_package_snapshot "$before" || die "Cannot record the package inventory; aborting before package changes."
   touch "$marker"
   rotate_state
   mutated=1
@@ -1103,7 +1128,13 @@ setup_logging() {
   exec 3>&1 4>&2
   # The process substitution is spawned (inheriting fd 6) before 6>&- closes it
   # in this shell, so package tools and hooks do not inherit the log descriptor.
-  exec > >(tee -a /dev/fd/6) 2>&1 6>&-
+  # tee ignores signals and ends at EOF instead: a hangup or stop also reaches the
+  # process group, and without a reader this shell would die of SIGPIPE before
+  # on_exit could finalise the run record and notify.
+  exec > >(
+    trap '' HUP INT PIPE TERM
+    exec tee -a /dev/fd/6
+  ) 2>&1 6>&-
   tee_pid=$!
   logging_enabled=1
 }
@@ -1176,7 +1207,8 @@ main() {
     else
       warn "dpkg reports a broken/interrupted state; attempting repair."
       begin_mutation # rollback point first: the repair itself is a mutation
-      with_clean_umask dpkg --configure -a --force-confdef --force-confold
+      with_clean_umask dpkg --configure -a --force-confdef --force-confold ||
+        die "dpkg repair failed (output above)."
       run_apt check || die "APT dependency check failed after dpkg repair."
     fi
   fi
@@ -1219,7 +1251,7 @@ main() {
     boot_plan_ok "$sim" || die "Aborting: $BOOT_DIR became read-only or the plan changed; boot-related packages would be touched."
 
     info "Upgrading packages"
-    run_apt "${APT_OPTS[@]}" full-upgrade
+    run_apt "${APT_OPTS[@]}" full-upgrade || die "apt-get full-upgrade failed (output above)."
 
     # Verify package dependency consistency before autoremove.
     run_apt check || die "APT dependency check failed after full-upgrade."
@@ -1244,7 +1276,7 @@ main() {
         guard_removals "final autoremove" "$asim" "$MAX_AUTOREMOVALS" &&
         boot_plan_ok "$asim"; then
         info "Removing unneeded dependencies"
-        run_apt "${APT_OPTS[@]}" autoremove
+        run_apt "${APT_OPTS[@]}" autoremove || die "apt-get autoremove failed (output above)."
       else
         warn "Final autoremove simulation or guard failed; skipping autoremove."
         FAILED=1
@@ -1302,7 +1334,7 @@ main() {
 
   # ---------- package inventory + config drift + service checks ----------
   if [ "$mutated" -eq 1 ]; then
-    write_package_snapshot "$after"
+    write_package_snapshot "$after" || die "Cannot record the final package inventory."
     report_package_changes "$before" "$after"
     info "Package inventories: before=$before after=$after"
 

@@ -9,6 +9,10 @@
 # THIS IS AN EXAMPLE YOU MUST ADAPT AND TEST. A snapshot you have never restored
 # is not a backup. Know your restore procedure before relying on it.
 #
+# Every run adds a snapshot and nothing here deletes old ones. Remove them once an
+# upgrade has proven good: they use up space, and when an LVM volume group has no
+# room for the next snapshot this hook fails and blocks the upgrade.
+#
 # Configure via environment (set these in /etc/default/safe-upgrade or the unit):
 #   SNAPSHOT_METHOD   lvm | btrfs   (required)
 #

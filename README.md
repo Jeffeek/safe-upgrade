@@ -48,7 +48,7 @@ A guarded full system upgrade for Debian and Ubuntu. It wraps `apt-get full-upgr
 - **Simulate, validate, re-simulate, execute.** The plan from `apt-get -s full-upgrade` is checked against policy, then simulated again right before the real run to shrink the race window.
 - **Removal guards.** Limits on how many packages may be removed, plus protected package names/globs. Essential, Protected, held and running-kernel packages are always protected and the check fails closed.
 - **Pre-flight checks.** Free space and inodes on `/`, `/var` and `/boot`, read-only filesystem detection, missing mounts, dpkg state, APT version.
-- **Lazy rollback point.** `PRE_UPGRADE_HOOK` runs only immediately before the first real change, so a run with nothing to do creates no snapshot.
+- **Lazy rollback point.** `PRE_UPGRADE_HOOK` runs only immediately before the first real change, so a run with nothing to do creates no snapshot (with `--flatpak` or `--snap` it always runs).
 - **Single instance.** `flock` with stale-lock detection.
 - **Crash detection.** An interrupted earlier run blocks the next run until you review it.
 - **Package inventories** before and after each run, with a summary of what changed.
@@ -153,8 +153,8 @@ sudo safe-upgrade.sh --reboot
 | `--dry-run` | Refresh APT package lists and simulate the upgrade. Installs and removes nothing, but **does** write `/var/lib/apt/lists` and takes transient locks. Does not write this script's log or state files and sends no notification. A tripped guard still exits non-zero. |
 | `--reboot` | If a reboot is needed and no step failed, schedule one in 1 minute (cancel with `shutdown -c`). Suppressed if the current boot or the last automatic reboot is younger than `REBOOT_MIN_INTERVAL`. |
 | `--no-reboot` | Never reboot automatically. |
-| `--flatpak` | Also update the system (root) Flatpak installation and remove unused runtimes. Requires `flatpak`; checked before any change. |
-| `--snap` | Also run `snap refresh`. Requires `snapd`; checked before any change. |
+| `--flatpak` | Also update the system (root) Flatpak installation and remove unused runtimes. Requires `flatpak`; checked before any change. Always triggers `PRE_UPGRADE_HOOK`, even if there is nothing to update. |
+| `--snap` | Also run `snap refresh`. Requires `snapd`; checked before any change. Always triggers `PRE_UPGRADE_HOOK`, even if there is nothing to update. |
 | `--clean` | Run `apt-get autoclean` afterwards. |
 | `--show-config` | Print the effective configuration (environment overrides and key paths) and exit 0. Does not require root, changes nothing, and never prints `PRE_UPGRADE_HOOK` / `NOTIFY_CMD` contents (only whether they are set). |
 | `-h`, `--help` | Show usage and exit. |
@@ -169,7 +169,7 @@ All are optional. Set them only from trusted, root-owned configuration (systemd 
 | --- | --- | --- |
 | `MAX_REMOVALS` | `5` | Maximum packages `full-upgrade` may remove (0 to 100000). |
 | `MAX_AUTOREMOVALS` | `15` | Maximum packages `autoremove` may remove. |
-| `PROTECTED_PKGS` | `openssh-server sudo systemd ufw network-manager netplan.io` | Space-separated names or globs that must never be removed. Architecture qualifiers (`:amd64`) are stripped, so a bare name covers all architectures. |
+| `PROTECTED_PKGS` | `openssh-server sudo systemd ufw network-manager netplan.io` | Space-separated names or globs that must never be removed. Setting it **replaces** the default list, so repeat the defaults you want to keep. Architecture qualifiers (`:amd64`) are stripped, so a bare name covers all architectures. |
 | `MIN_FREE_MB` | `1024` | Required free space on `/` and `/var`. |
 | `MIN_BOOT_MB` | `150` | Required free space on `/boot`. Raise to about 300 on small `/boot` partitions. |
 | `PRE_UPGRADE_HOOK` | *(empty)* | Command run via `bash -o pipefail -ec` before the first change. If it fails or times out, the run aborts before any package change. |
@@ -203,7 +203,7 @@ Invalid values (non-numeric, out of range, bad enum) abort the run with a clear 
 14. **After any change:** "after" inventory and summary, config drift scan, post-upgrade service checks.
 15. **Reboot handling** and exit.
 
-If nothing was changed, no snapshot or inventory is created.
+If nothing was changed, no snapshot or inventory is created. `--flatpak` and `--snap` count as a change on every run, because their pending updates are not simulated first.
 
 ## Protection and guard rules
 
@@ -230,7 +230,7 @@ The repository ships a tested example, [`contrib/hooks/pre-upgrade-snapshot.sh`]
 # Check what it would do (prints the command, takes no snapshot)
 sudo SNAPSHOT_DRY_RUN=1 SNAPSHOT_METHOD=lvm \
      LVM_VOLUME=/dev/vg0/root LVM_SNAPSHOT_SIZE=5G \
-     contrib/hooks/pre-upgrade-snapshot.sh
+     bash contrib/hooks/pre-upgrade-snapshot.sh
 
 # Wire it in (install it root-owned, mode 0750, then set the variable)
 sudo install -o root -g root -m 0750 contrib/hooks/pre-upgrade-snapshot.sh /usr/local/sbin/
@@ -240,6 +240,8 @@ sudo SNAPSHOT_METHOD=btrfs BTRFS_SUBVOLUME=/ BTRFS_SNAPSHOT_DIR=/.snapshots \
 ```
 
 It is still **an example to adapt and test**, not a guarantee: a snapshot you have never restored is not a backup. For ZFS, custom layouts, or anything else, write your own hook on the same pattern. For virtual machines, a hypervisor snapshot (via its CLI or API) is usually the strongest rollback point. Write down and **test the restore procedure**; the script itself never restores anything.
+
+The example hook adds a snapshot on every run and **never deletes old ones**. Remove them once an upgrade has proven good; if an LVM volume group runs out of room, the hook fails and the upgrade is refused.
 
 ## Notifications
 
@@ -287,7 +289,7 @@ Any flagged unit marks the run as failed (exit 1) and suppresses automatic reboo
 
 A reboot is considered needed when `/run/reboot-required` exists, or when a newer kernel of the **same flavor** as the running one is installed in `/boot` (with an initramfs if the running kernel has one).
 
-For kernels with non-Debian release names (for example Raspberry Pi OS, `6.6.51+rpt-rpi-v8`), it is also needed when `/lib/modules` holds a newer kernel of the same flavor, or when a dpkg package owning the running kernel's module tree was installed after boot (a kernel replaced in place under the same release name). DKMS/depmod rebuilds do not trigger this.
+Kernels whose release name is not `<version>-<number>-<flavor>` (Debian 13, `6.12.115+deb13-amd64`; Raspberry Pi OS, `6.6.51+rpt-rpi-v8`) are compared through `/lib/modules` instead of `/boot`, with the same flavor and initramfs rules. For these kernels a reboot is also needed when a dpkg package owning the running kernel's module tree was installed after boot (a kernel replaced in place under the same release name). DKMS/depmod rebuilds do not trigger this.
 
 | Mode | Behaviour |
 |---|---|
@@ -304,6 +306,8 @@ A oneshot service plus a persistent timer is recommended: missed runs catch up a
 ```bash
 sudo install -m 0644 contrib/systemd/safe-upgrade.service contrib/systemd/safe-upgrade.timer /etc/systemd/system/
 sudo install -m 0600 contrib/systemd/safe-upgrade.default /etc/default/safe-upgrade
+# If needrestart is installed: stop it from restarting (killing) the running upgrade
+sudo install -D -m 0644 contrib/needrestart/safe-upgrade.conf /etc/needrestart/conf.d/safe-upgrade.conf
 sudo systemctl daemon-reload && sudo systemctl enable --now safe-upgrade.timer
 
 # Check it is scheduled, and read the service log after a run
@@ -314,6 +318,7 @@ journalctl -u safe-upgrade.service -e
 Notes:
 
 - In unit files, `%` and `$` are special. Prefer putting complex commands in a script file and referencing the path, as above.
+- If you write your own unit, keep `KillMode=mixed` and a generous `TimeoutStopSec`. systemd's default sends SIGTERM to `apt` and `dpkg` directly, in the middle of a transaction. If the unit has another name, change the pattern in the needrestart file too.
 - Avoid competition for APT locks. Disable or mask the competing automatic jobs, for example:
 
   ```bash
@@ -387,10 +392,10 @@ sudo NEEDRESTART_MODE=l safe-upgrade.sh
 sudo NOTIFY_ON=attention NOTIFY_CMD='logger -t safe-upgrade "$HOST $STATUS drift=$DRIFT_COUNT reboot=$REBOOT_PENDING"' \
      safe-upgrade.sh
 
-# Review what changed in the last run
-ls -1t /var/lib/safe-upgrade/packages-*.before | head -n 1
-diff <(sort /var/lib/safe-upgrade/packages-<stamp>.before) \
-     <(sort /var/lib/safe-upgrade/packages-<stamp>.after)
+# Review what changed in the last run (the state directory is readable by root only)
+sudo sh -c 'ls -1t /var/lib/safe-upgrade/packages-*.before | head -n 1'
+sudo diff /var/lib/safe-upgrade/packages-<stamp>.before \
+          /var/lib/safe-upgrade/packages-<stamp>.after
 
 # Cancel a scheduled automatic reboot
 sudo shutdown -c
@@ -442,7 +447,8 @@ Resolve the cause (a held or replaced package, a third-party repository), or rai
 The script prints installed kernels and a suggested command. Purge an **old** kernel (never the running one, shown by `uname -r`), then re-run:
 
 ```bash
-sudo apt-get --purge remove linux-image-<old-version> linux-modules-<old-version>
+sudo apt-get --purge remove linux-image-<old-version>
+# On Ubuntu, also add the matching linux-modules-<old-version>
 ```
 
 **"Another safe-upgrade run is already in progress" (exit 75).**
@@ -482,10 +488,10 @@ No packages were changed. Fix the hook (test it standalone as root) or raise `PR
 
 - **No atomicity.** APT cannot simulate, validate and execute the same plan atomically. Another APT process or a repository change after the final simulation can still alter the real transaction.
 - **No built-in rollback.** Recovery depends on the snapshot you provide.
-- **Interruption.** The script traps HUP, INT and TERM but cannot guarantee a clean stop in the middle of `dpkg`. Give systemd units a generous `TimeoutStopSec`.
+- **Interruption.** The script traps HUP, INT and TERM but cannot guarantee a clean stop in the middle of `dpkg`. Give systemd units `KillMode=mixed` and a generous `TimeoutStopSec`.
 - **Flatpak and Snap** are best-effort and have no pre-simulation or guards comparable to APT's.
 - **Drift detection** is an indicator, not a full configuration diff.
-- **Firmware updates on Raspberry Pi OS.** Kernels with non-Debian names are detected by comparing `/lib/modules` directories and by checking whether dpkg reinstalled the running kernel's modules after boot. Bootloader/EEPROM firmware updates have no reliable marker, so reboot manually after them.
+- **Firmware updates on Raspberry Pi OS.** Pi kernels are detected by comparing `/lib/modules` directories and by checking whether dpkg reinstalled the running kernel's modules after boot. Bootloader/EEPROM firmware updates have no reliable marker, so reboot manually after them.
 - **Distribution upgrades** are out of scope; use release codenames in sources.
 
 ## Development, testing and CI
@@ -496,6 +502,7 @@ No packages were changed. Fix the hook (test it standalone as root) or raise `PR
 safe-upgrade.sh                    the script
 contrib/
   systemd/                         service, timer and /etc/default example
+  needrestart/safe-upgrade.conf    keeps needrestart from restarting the running service
   hooks/pre-upgrade-snapshot.sh    tested LVM/btrfs snapshot hook example
 tests/
   unit.bats                        unit tests (bats) for the script's functions
@@ -543,9 +550,9 @@ The integration script modifies `/var/log`, `/var/lib`, `/run` and `/usr/local/b
 | Unit (`unit.bats`) | The script is sourced in a throw-away `bash`; `apt-mark`, `dpkg-query`, `uname`, `systemctl` are stubbed | Pattern matching, input validation, removal guards (limits, protected, essential, held, running kernel, malformed records, fail-closed paths), reboot detection (including in-place kernel replacement via dpkg file lists) and loop protection, state rotation, crash-record detection, inventory diffs, service-health logic, space checks, symlink and ownership checks, planted `.tmp` symlink on the reboot record |
 | CLI (`cli.bats`) | The script is executed | `--help`, `--show-config` (incl. not leaking hook/notify contents), unknown options, non-root refusal, non-apt-system refusal, shebang, line endings, syntax |
 | Hooks (`hooks.bats`) | The contrib snapshot hook is run with `SNAPSHOT_DRY_RUN=1` | Input validation (missing/invalid method, volume, size), and the exact LVM/btrfs commands it forms |
-| Integration A | Real `apt-get` in Debian/Ubuntu containers | `--dry-run`, a real run, an immediate second run, `--clean` |
-| Integration B | A scripted fake `apt-get` and `shutdown` | Guards blocking before any change, `--show-config`, hook success/failure/timeout, no snapshot on no-op runs, autoremove guard and its re-check after the hook, hard-linked log and writable state directory refused, lock conflict (exit 75), interrupted-run record, invalid configuration, notifications, reboot scheduling and suppression, SIGTERM handling |
-| Systemd (systemd-test.sh) | Real systemd on GitHub runners; fake apt-get | Unit states for POST_UPGRADE_SERVICES, reboot blocking, the contrib service and timer, stopping the service mid-run. |
+| Integration A | Real `apt-get` in Debian/Ubuntu containers | `--dry-run`, a real run, an immediate second run, `--clean`, the option probe not running APT update hooks |
+| Integration B | A scripted fake `apt-get` and `shutdown` | Guards blocking before any change, `--show-config`, hook success/failure/timeout, no snapshot on no-op runs, autoremove guard and its re-check after the hook, hard-linked log and writable state directory refused, lock conflict (exit 75), interrupted-run record, invalid configuration, notifications, reboot scheduling and suppression, failing `full-upgrade`/`autoremove` exit codes, SIGTERM and terminal-hangup handling |
+| Systemd (systemd-test.sh) | Real systemd on GitHub runners; fake apt-get | Unit states for POST_UPGRADE_SERVICES, reboot blocking, the contrib service, timer and needrestart file, stopping the service mid-run (apt is left to finish). |
 
 The tests were also checked by deliberately breaking the script in small ways (for example ignoring the removal limit, or sorting kernel versions as strings) and confirming that tests fail.
 

@@ -81,7 +81,7 @@ reset_state() {
     "$FAKE_APT_LOG" "$FAKE_APT_FULL_SIM" "$FAKE_APT_AUTOREMOVE_SIM" \
     /run/reboot-required /usr/local/bin/.shutdown-called
   : >"$FAKE_APT_LOG"
-  unset FAKE_APT_SLOW
+  unset FAKE_APT_SLOW FAKE_APT_FAIL
 }
 
 # run_script [VAR=value ...] -- [script args ...]   ->  sets OUT and RC
@@ -121,6 +121,7 @@ case "$cmd" in
       [ -r "${FAKE_APT_FULL_SIM:-/nonexistent}" ] && cat "$FAKE_APT_FULL_SIM"
       echo "0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded."
     else
+      [ "${FAKE_APT_FAIL:-}" != full-upgrade ] || exit 100
       echo "FULL-UPGRADE EXECUTED"
       [ -z "${FAKE_APT_SLOW:-}" ] || sleep "$FAKE_APT_SLOW"
     fi ;;
@@ -129,6 +130,7 @@ case "$cmd" in
       [ -r "${FAKE_APT_AUTOREMOVE_SIM:-/nonexistent}" ] && cat "$FAKE_APT_AUTOREMOVE_SIM"
       true
     else
+      [ "${FAKE_APT_FAIL:-}" != autoremove ] || exit 100
       echo "AUTOREMOVE EXECUTED"
     fi ;;
   *) echo "fake apt-get: unsupported: $*" >&2; exit 100 ;;
@@ -194,6 +196,20 @@ if [ "${SKIP_REAL_APT:-0}" != 1 ]; then
   assert_rc 0
   assert_out "Cleaning obsolete cached packages"
   end
+
+  begin "A5 the --error-on probe does not run the host's APT update hooks"
+  reset_state
+  rm -f /tmp/apt-hook-runs
+  echo 'APT::Update::Pre-Invoke {"echo run >>/tmp/apt-hook-runs";};' >/etc/apt/apt.conf.d/99su-test
+  run_script -- --dry-run
+  rm -f /etc/apt/apt.conf.d/99su-test
+  assert_rc 0
+  # One hook run per real refresh attempt, and none for the probe.
+  attempts=$(grep -c "Refreshing package lists" <<<"$OUT")
+  runs=$(grep -c . /tmp/apt-hook-runs 2>/dev/null)
+  [ "$runs" = "$attempts" ] || fail "expected $attempts hook run(s), got ${runs:-none}"
+  rm -f /tmp/apt-hook-runs
+  end
 fi
 
 # ===========================================================================
@@ -225,6 +241,16 @@ assert_glob "$STATE/packages-*.before"
 assert_glob "$STATE/packages-*.after"
 assert_file_has "$(ls "$STATE"/run-*.status 2>/dev/null | head -n1)" '^success '
 assert_file_has "$LOGF" "Upgrading packages"
+end
+
+begin "B2b a failing full-upgrade exits 1 (not apt's 100) and is recorded"
+reset_state
+sim_two_upgrades
+run_script FAKE_APT_FAIL=full-upgrade -- --no-reboot
+assert_rc 1
+assert_out "apt-get full-upgrade failed"
+assert_no_real_apt 'autoremove'
+assert_file_has "$(ls "$STATE"/run-*.status 2>/dev/null | head -n1)" '^failed:1 '
 end
 
 begin "B3 nothing to do: no hook, no snapshot, no state"
@@ -361,6 +387,14 @@ run_script -- --no-reboot
 [ "$RC" -ne 0 ] || fail "expected a non-zero exit code"
 assert_out "must not be writable by group or others"
 assert_no_real_apt 'full-upgrade'
+end
+
+begin "B12e a failing autoremove exits 1 (not apt's 100)"
+reset_state
+printf '%s\n' 'Remv libunused1 [1.0]' >"$FAKE_APT_AUTOREMOVE_SIM"
+run_script FAKE_APT_FAIL=autoremove -- --no-reboot
+assert_rc 1
+assert_out "apt-get autoremove failed"
 end
 
 begin "B13 --clean runs autoclean"
@@ -501,6 +535,28 @@ OUT=$(cat /tmp/sig.out 2>/dev/null)
 unset FAKE_APT_SLOW
 assert_rc 143
 assert_file_has "$(ls "$STATE"/run-*.status 2>/dev/null | head -n1)" '^failed:143 '
+end
+
+begin "B26 a terminal hangup (SIGHUP to the whole process group) still finalises the run"
+reset_state
+sim_two_upgrades
+export FAKE_APT_SLOW=4
+# setsid gives the script its own process group, so the signal also reaches tee
+# and apt-get but not this test.
+setsid bash "$SCRIPT" --no-reboot >/tmp/sig.out 2>&1 &
+pid=$!
+for _ in $(seq 1 40); do
+  [ -n "$(real_apt_calls 'full-upgrade')" ] && break
+  sleep 0.25
+done
+kill -HUP -- "-$pid" 2>/dev/null
+RC=0
+wait "$pid" || RC=$?
+OUT=$(cat /tmp/sig.out 2>/dev/null)
+unset FAKE_APT_SLOW
+assert_rc 129
+assert_file_has "$(ls "$STATE"/run-*.status 2>/dev/null | head -n1)" '^failed:129 '
+assert_file_has "$LOGF" "best-effort final package inventory"
 end
 
 echo

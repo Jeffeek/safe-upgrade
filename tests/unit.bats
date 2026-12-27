@@ -426,6 +426,42 @@ setup() {
   [ "$status" -eq 1 ]
 }
 
+@test "needs_reboot: Debian 13 kernel with newer modules of the same flavor means reboot" {
+  mk_modules 6.12.115+deb13-amd64
+  mk_modules 6.12.117+deb13-amd64
+  sh_run 'FAKE_KERNEL=6.12.115+deb13-amd64; needs_reboot'
+  [ "$status" -eq 0 ]
+}
+
+@test "needs_reboot: Debian 13 rebuild of the same version (+deb13 -> +deb13.1) means reboot" {
+  mk_modules 6.12.115+deb13-amd64
+  mk_modules 6.12.115+deb13.1-amd64
+  sh_run 'FAKE_KERNEL=6.12.115+deb13-amd64; needs_reboot'
+  [ "$status" -eq 0 ]
+}
+
+@test "needs_reboot: running the Debian 13 rebuild with the older build kept means no reboot" {
+  mk_modules 6.12.115+deb13-amd64
+  mk_modules 6.12.115+deb13.1-amd64
+  sh_run 'FAKE_KERNEL=6.12.115+deb13.1-amd64; needs_reboot'
+  [ "$status" -eq 1 ]
+}
+
+@test "needs_reboot: Debian 13 kernel ignores newer modules of another flavor" {
+  mk_modules 6.12.115+deb13-amd64
+  mk_modules 6.12.117+deb13-cloud-amd64
+  sh_run 'FAKE_KERNEL=6.12.115+deb13-amd64; needs_reboot'
+  [ "$status" -eq 1 ]
+}
+
+@test "needs_reboot: newer Debian 13 modules without an initramfs are not bootable" {
+  mk_kernel 6.12.115+deb13-amd64
+  mk_modules 6.12.115+deb13-amd64
+  mk_modules 6.12.117+deb13-amd64
+  sh_run 'FAKE_KERNEL=6.12.115+deb13-amd64; needs_reboot'
+  [ "$status" -eq 1 ]
+}
+
 # ---------------------------------------------------------------------------
 # reboot_allowed_by_interval / record_auto_reboot
 # ---------------------------------------------------------------------------
@@ -566,6 +602,14 @@ setup() {
   sh_run 'write_package_snapshot "$OUT"; cat "$OUT"'
   [ "$status" -eq 0 ]
   [ "$output" = $'bash\t5.2\ncurl\t8.0' ]
+}
+
+@test "write_package_snapshot: includes held packages" {
+  export FAKE_PKGS=$'hi \theld-pkg\t1.0\nhc \theld-removed\t1.0\n'
+  export OUT="$BATS_TEST_TMPDIR/snapshot"
+  sh_run 'write_package_snapshot "$OUT"; cat "$OUT"'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'held-pkg\t1.0' ]
 }
 
 @test "report_package_changes: counts installed, upgraded and removed" {

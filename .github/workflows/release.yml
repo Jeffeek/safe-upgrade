@@ -40,7 +40,7 @@ jobs:
           mkdir -p dist
           pkg="safe-upgrade-${TAG}"
           mkdir "dist/${pkg}"
-          cp Makefile safe-upgrade.sh README.md LICENSE CHANGELOG.md "dist/${pkg}/"
+          cp Makefile .editorconfig safe-upgrade.sh README.md LICENSE CHANGELOG.md SECURITY.md "dist/${pkg}/"
           cp -r tests "dist/${pkg}/tests"
           cp -r contrib "dist/${pkg}/contrib"
           tar -C dist -czf "dist/${pkg}.tar.gz" "${pkg}"

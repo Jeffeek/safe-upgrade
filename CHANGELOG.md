@@ -4,6 +4,40 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
 
+## [Unreleased]
+
+### Added
+
+- `contrib/needrestart/safe-upgrade.conf`: keeps needrestart from restarting, and
+  so killing, `safe-upgrade.service` while it runs (for example after a libc
+  upgrade). **Upgrade note:** install it if you use the systemd service.
+
+### Changed
+
+- `contrib/systemd/safe-upgrade.service` sets `KillMode=mixed`, so stopping the
+  service lets the running apt/dpkg step finish instead of sending it SIGTERM.
+  **Upgrade note:** reinstall the unit to get this.
+
+### Fixed
+
+- A terminal hangup (for example a dropped SSH session) no longer kills the log
+  writer first, which could end the run without a final status record or
+  notification and block the next run.
+- A failing `full-upgrade`, `autoremove` or dpkg repair exits 1 as documented,
+  not with the exit code of apt or dpkg.
+- Reboot detection recognises Debian 13 rebuilds (`6.12.115+deb13-amd64` to
+  `6.12.115+deb13.1-amd64`), and kernels detected through `/lib/modules` must now
+  have an initramfs if the running one has.
+- Held packages are included in the package inventories.
+- The probe for `--error-on` no longer runs the host's APT update hooks or
+  rebuilds its package cache.
+- Release tarballs include `.editorconfig` (needed by `make lint`) and
+  `SECURITY.md`.
+- Documentation: `PROTECTED_PKGS` replaces the default list; `--flatpak` and
+  `--snap` always trigger the hook; the example hook's settings and its lack of
+  snapshot cleanup; `linux-modules-*` packages exist on Ubuntu only; commands
+  that failed when copied.
+
 ## [0.3.0]
 
 ### Security
@@ -36,6 +70,12 @@ and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
   changed by the hook, hard-linked log and writable state directory
   (integration B12b–B12d). Unit tests now sandbox `DPKG_INFO_DIR` instead of
   reading the host's dpkg database.
+
+## [0.2.1]
+
+### Fixed (0.2.1)
+
+- Release assets include the `Makefile` and the `contrib` directory.
 
 ## [0.2.0]
 
@@ -125,6 +165,8 @@ and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
   Debian 12/13 and Ubuntu 22.04/24.04, weekly scheduled run, tag-triggered
   release.
 
-[0.3.0]: https://github.com/Jeffeek/safe-upgrade/compare/v0.2.0...v0.3.0
+[Unreleased]: https://github.com/Jeffeek/safe-upgrade/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Jeffeek/safe-upgrade/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/Jeffeek/safe-upgrade/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Jeffeek/safe-upgrade/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Jeffeek/safe-upgrade/releases/tag/v0.1.0

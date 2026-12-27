@@ -10,4 +10,7 @@ EnvironmentFile=-/etc/default/safe-upgrade
 # Start with --no-reboot; switch to --reboot once you trust the setup.
 ExecStart=/usr/local/sbin/safe-upgrade.sh --no-reboot
 TimeoutStartSec=infinity
+# On stop, signal only the script: it lets the running apt/dpkg step finish, then
+# exits. The default would also send SIGTERM to apt and dpkg mid-transaction.
+KillMode=mixed
 TimeoutStopSec=30min
