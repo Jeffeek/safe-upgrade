@@ -128,8 +128,13 @@ setup() {
   [ "$status" -eq 1 ]
 }
 
-@test "boot_plan_ok: allows unrelated packages when /boot is read-only" {
-  sh_run 'BOOT_READONLY=1; boot_plan_ok "Inst curl [8.0] (8.1 repo)"'
+@test "boot_plan_ok: refuses packages that rebuild the initramfs when /boot is read-only" {
+  sh_run 'BOOT_READONLY=1; boot_plan_ok "Inst udev [257] (258 repo)"'
+  [ "$status" -eq 1 ]
+}
+
+@test "boot_plan_ok: allows a plan without changes when /boot is read-only" {
+  sh_run 'BOOT_READONLY=1; boot_plan_ok "0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded."'
   [ "$status" -eq 0 ]
 }
 
@@ -184,6 +189,14 @@ setup() {
   [[ "$output" == *"protected package: postgresql-15"* ]]
 }
 
+@test "guard_removals: PROTECTED_PKGS may span several lines" {
+  export SIM='Remv nginx [1.24]'
+  export PROTECTED_PKGS=$'\n  sudo ufw\n  nginx\n'
+  sh_run 'guard_removals test "$SIM" 5'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"protected package: nginx"* ]]
+}
+
 @test "guard_removals: architecture-qualified names are still protected" {
   export SIM='Remv sudo:amd64 [1.9]'
   sh_run 'guard_removals test "$SIM" 5'
@@ -232,6 +245,13 @@ setup() {
 @test "guard_removals: the package that owns the running kernel file is protected" {
   export SIM='Remv custom-kernel-pkg [1]'
   sh_run 'FAKE_KERNEL_OWNER=custom-kernel-pkg; PROTECTED_PKGS=""; guard_removals test "$SIM" 5'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"protected package: custom-kernel-pkg"* ]]
+}
+
+@test "guard_removals: the owner of /usr/lib/modules/<running kernel> is protected (Debian 13)" {
+  export SIM='Remv custom-kernel-pkg [1]'
+  sh_run 'FAKE_KERNEL_OWNER=custom-kernel-pkg; FAKE_KERNEL_OWNER_PATH="/usr/lib/modules/*"; PROTECTED_PKGS=""; guard_removals test "$SIM" 5'
   [ "$status" -eq 1 ]
   [[ "$output" == *"protected package: custom-kernel-pkg"* ]]
 }
@@ -426,6 +446,15 @@ setup() {
   [ "$status" -eq 1 ]
 }
 
+@test "needs_reboot: installing headers for the running kernel does not trigger a reboot" {
+  local mods=/usr/lib/modules/6.12.115+deb13-amd64
+  mk_modules 6.12.115+deb13-amd64
+  printf '%s\n' /. /usr/lib/modules "$mods" "$mods/build" "$mods/source" \
+    >"$TEST_DPKG_INFO_DIR/linux-headers-6.12.115+deb13-amd64.list"
+  sh_run 'FAKE_KERNEL=6.12.115+deb13-amd64; needs_reboot'
+  [ "$status" -eq 1 ]
+}
+
 @test "needs_reboot: Debian 13 kernel with newer modules of the same flavor means reboot" {
   mk_modules 6.12.115+deb13-amd64
   mk_modules 6.12.117+deb13-amd64
@@ -541,6 +570,22 @@ setup() {
   : >"$TEST_STATE_DIR/run-1.status"
   sh_run 'check_previous_runs'
   [ "$status" -eq 1 ]
+}
+
+# ---------------------------------------------------------------------------
+# on_exit
+# ---------------------------------------------------------------------------
+
+@test "on_exit: a signal during cleanup does not prevent the final run record" {
+  sh_run '
+    before="$STATE_DIR/packages-1.before" after="$STATE_DIR/packages-1.after"
+    run_status="$STATE_DIR/run-1.status"
+    : >"$before"
+    echo running >"$run_status"
+    write_package_snapshot() { kill -HUP "$$"; : >"$1"; }
+    exit 3'
+  [ "$status" -eq 3 ]
+  [[ "$(cat "$TEST_STATE_DIR/run-1.status")" == "failed:3 "* ]]
 }
 
 # ---------------------------------------------------------------------------
@@ -692,6 +737,16 @@ setup() {
   [[ "$output" == *"unknown/unknown"* ]]
 }
 
+@test "check_post_upgrade_services: POST_UPGRADE_SERVICES may span several lines" {
+  [ -d /run/systemd/system ] || skip "needs a running systemd"
+  export POST_UPGRADE_SERVICES=$'ssh\nnginx'
+  sh_run 'FAKE_UNIT_KNOWN=0; check_post_upgrade_services; echo "FAILED=$FAILED"'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"unknown unit: ssh"* ]]
+  [[ "$output" == *"unknown unit: nginx"* ]]
+  [[ "$output" == *"FAILED=1"* ]]
+}
+
 # ---------------------------------------------------------------------------
 # check_space / path safety
 # ---------------------------------------------------------------------------
@@ -717,6 +772,13 @@ setup() {
   sh_run 'check_space / 1000000000'
   [ "$status" -eq 1 ]
   [[ "$output" == *"MB free on /"* ]]
+}
+
+@test "low /boot space: the kernels on disk are listed" {
+  mk_kernel 6.1.0-17-generic
+  sh_run '_report_boot_space_recovery'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"vmlinuz-6.1.0-17-generic"* ]]
 }
 
 @test "safe_path: a regular file is accepted" {

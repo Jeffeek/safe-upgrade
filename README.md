@@ -94,9 +94,9 @@ This puts the script in a directory that is in `PATH`, with the right owner and 
 sudo install -o root -g root -m 0750 safe-upgrade.sh /usr/local/sbin/safe-upgrade.sh
 
 # Sanity checks
-head -n 1 /usr/local/sbin/safe-upgrade.sh     # should print the shebang
-bash -n /usr/local/sbin/safe-upgrade.sh       # syntax check
-shellcheck /usr/local/sbin/safe-upgrade.sh    # optional, if installed
+sudo head -n 1 /usr/local/sbin/safe-upgrade.sh     # should print the shebang
+sudo bash -n /usr/local/sbin/safe-upgrade.sh       # syntax check
+sudo shellcheck /usr/local/sbin/safe-upgrade.sh    # optional, if installed
 
 # Now it can be run by name
 sudo safe-upgrade.sh --dry-run
@@ -169,14 +169,14 @@ All are optional. Set them only from trusted, root-owned configuration (systemd 
 | --- | --- | --- |
 | `MAX_REMOVALS` | `5` | Maximum packages `full-upgrade` may remove (0 to 100000). |
 | `MAX_AUTOREMOVALS` | `15` | Maximum packages `autoremove` may remove. |
-| `PROTECTED_PKGS` | `openssh-server sudo systemd ufw network-manager netplan.io` | Space-separated names or globs that must never be removed. Setting it **replaces** the default list, so repeat the defaults you want to keep. Architecture qualifiers (`:amd64`) are stripped, so a bare name covers all architectures. |
+| `PROTECTED_PKGS` | `openssh-server sudo systemd ufw network-manager netplan.io` | Names or globs that must never be removed, separated by spaces or line breaks. Setting it **replaces** the default list, so repeat the defaults you want to keep. Architecture qualifiers (`:amd64`) are stripped, so a bare name covers all architectures. |
 | `MIN_FREE_MB` | `1024` | Required free space on `/` and `/var`. |
 | `MIN_BOOT_MB` | `150` | Required free space on `/boot`. Raise to about 300 on small `/boot` partitions. |
 | `PRE_UPGRADE_HOOK` | *(empty)* | Command run via `bash -o pipefail -ec` before the first change. If it fails or times out, the run aborts before any package change. |
 | `PRE_UPGRADE_TIMEOUT` | `600` | Seconds (1 to 86400) before the hook is killed. |
 | `NOTIFY_CMD` | *(empty)* | Command run for notifications (30 s timeout). See [Notifications](#notifications). |
 | `NOTIFY_ON` | `fail` | `fail`, `always` or `attention`. |
-| `POST_UPGRADE_SERVICES` | *(empty)* | Space-separated systemd units to verify after upgrading. |
+| `POST_UPGRADE_SERVICES` | *(empty)* | systemd units to verify after upgrading, separated by spaces or line breaks. |
 | `POST_UPGRADE_SETTLE_SECONDS` | `5` | Wait before service checks (0 to 3600). |
 | `REBOOT_MIN_INTERVAL` | `3600` | Minimum seconds between automatic reboots and minimum uptime before one. `0` disables the protection. |
 | `NEEDRESTART_MODE` | `a` | `a` = services restarted automatically; `l` = list only. |
@@ -195,10 +195,10 @@ Invalid values (non-numeric, out of range, bad enum) abort the run with a clear 
 6. **dpkg audit**: if dpkg is in a broken state, a real run takes the rollback point and repairs it (`dpkg --configure -a`, then `apt-get check`).
 7. **Refresh package lists** with up to 3 attempts, 45 s apart. Partial index failures count as failure.
 8. **Space re-check**, then **simulate** `full-upgrade`.
-9. **Guards**: removal count, protected packages, malformed records, read-only `/boot` vs boot-related packages.
+9. **Guards**: removal count, protected packages, malformed records, any package change while `/boot` is read-only.
 10. `--dry-run` stops here with exit 0.
 11. **If there are upgrades:** run `PRE_UPGRADE_HOOK`, write the "before" inventory, **re-simulate**, re-apply guards, run `full-upgrade`, then `apt-get check`.
-12. **Autoremove:** fresh simulation, removal guard and read-only `/boot` check. If autoremove is the first change, the hook and "before" inventory run first and the plan is simulated and checked again right before execution. Anything above `MAX_AUTOREMOVALS`, touching a protected package, or touching boot packages on a read-only `/boot` is skipped and marks the run as failed.
+12. **Autoremove:** fresh simulation, removal guard and read-only `/boot` check. If autoremove is the first change, the hook and "before" inventory run first and the plan is simulated and checked again right before execution. Anything above `MAX_AUTOREMOVALS`, touching a protected package, or planned while `/boot` is read-only is skipped and marks the run as failed.
 13. **Optional:** `autoclean`, Flatpak, Snap.
 14. **After any change:** "after" inventory and summary, config drift scan, post-upgrade service checks.
 15. **Reboot handling** and exit.
@@ -216,7 +216,7 @@ A removal is blocked when **any** of these apply:
 - A package owns the **running kernel** image or modules (resolved from disk, plus conventional names as a safety net).
 - The simulation output contains a malformed or unparseable removal record.
 
-When `/boot` is mounted read-only, plans that install or remove `linux-image`, `initramfs-tools`, `grub`, `shim`, `systemd-boot`, `flash-kernel` or `u-boot` packages are refused, for both `full-upgrade` and `autoremove`.
+When `/boot` is mounted read-only, every plan that installs or removes packages is refused, for both `full-upgrade` and `autoremove`. Many packages besides the kernel (`udev`, CPU microcode, `cryptsetup`, ...) rebuild the initramfs in `/boot`, and would be left half-configured. See [how to run with a read-only `/boot`](#boot-is-read-only).
 
 ## Rollback point (PRE_UPGRADE_HOOK)
 
@@ -224,7 +224,7 @@ The hook runs **lazily**, immediately before the first system mutation (dpkg rep
 
 Put the logic in a script and point the variable at it.
 
-The repository ships a tested example, [`contrib/hooks/pre-upgrade-snapshot.sh`](contrib/hooks/pre-upgrade-snapshot.sh), that takes an **LVM** or **btrfs** snapshot. It validates its inputs, fails closed, and supports a `SNAPSHOT_DRY_RUN=1` mode that prints the exact command it would run without running it — use that to check your configuration first:
+The repository ships an example (its input checks and the commands it builds are tested, real snapshots are not), [`contrib/hooks/pre-upgrade-snapshot.sh`](contrib/hooks/pre-upgrade-snapshot.sh), that takes an **LVM** or **btrfs** snapshot. It validates its inputs, fails closed, and supports a `SNAPSHOT_DRY_RUN=1` mode that prints the exact command it would run without running it — use that to check your configuration first:
 
 ```bash
 # Check what it would do (prints the command, takes no snapshot)
@@ -289,7 +289,7 @@ Any flagged unit marks the run as failed (exit 1) and suppresses automatic reboo
 
 A reboot is considered needed when `/run/reboot-required` exists, or when a newer kernel of the **same flavor** as the running one is installed in `/boot` (with an initramfs if the running kernel has one).
 
-Kernels whose release name is not `<version>-<number>-<flavor>` (Debian 13, `6.12.115+deb13-amd64`; Raspberry Pi OS, `6.6.51+rpt-rpi-v8`) are compared through `/lib/modules` instead of `/boot`, with the same flavor and initramfs rules. For these kernels a reboot is also needed when a dpkg package owning the running kernel's module tree was installed after boot (a kernel replaced in place under the same release name). DKMS/depmod rebuilds do not trigger this.
+Kernels whose release name is not `<version>-<number>-<flavor>` (Debian 13, `6.12.115+deb13-amd64`; Raspberry Pi OS, `6.6.51+rpt-rpi-v8`) are compared through `/lib/modules` instead of `/boot`, with the same flavor and initramfs rules. For these kernels a reboot is also needed when a dpkg package owning the running kernel's module tree was installed after boot (a kernel replaced in place under the same release name). DKMS/depmod rebuilds and installing kernel headers do not trigger this.
 
 | Mode | Behaviour |
 |---|---|
@@ -380,8 +380,9 @@ sudo MAX_REMOVALS=0 MAX_AUTOREMOVALS=5 \
 # Small /boot partition
 sudo MIN_BOOT_MB=300 safe-upgrade.sh
 
-# Snapshot first, then check services afterwards
-sudo PRE_UPGRADE_HOOK=/usr/local/sbin/pre-upgrade-snapshot.sh \
+# Snapshot first (example hook, btrfs), then check services afterwards
+sudo SNAPSHOT_METHOD=btrfs BTRFS_SUBVOLUME=/ BTRFS_SNAPSHOT_DIR=/.snapshots \
+     PRE_UPGRADE_HOOK=/usr/local/sbin/pre-upgrade-snapshot.sh \
      POST_UPGRADE_SERVICES="ssh nginx postgresql" \
      safe-upgrade.sh --no-reboot
 
@@ -451,6 +452,39 @@ sudo apt-get --purge remove linux-image-<old-version>
 # On Ubuntu, also add the matching linux-modules-<old-version>
 ```
 
+### `/boot` is read-only
+
+**"/boot is read-only, so packages cannot be changed safely."**
+`/boot` holds the files that start your system (kernel, initramfs, bootloader). On a default installation it is writable and you will never see this message. Some administrators mount it read-only for protection; the script then changes nothing, because an update that cannot write there may be left half-installed.
+
+First check the mount. The output is a list of options containing either `rw` (writable) or `ro` (read-only):
+
+```bash
+findmnt -no OPTIONS -T /boot
+```
+
+If `/boot` is read-only **on purpose** (`ro` in its `/etc/fstab` line), make it writable just for the upgrade:
+
+```bash
+sudo mount -o remount,rw /boot     # make it writable
+sudo safe-upgrade.sh
+sudo mount -o remount,ro /boot     # protect it again
+```
+
+For the systemd timer, let the service do this. Run `sudo systemctl edit safe-upgrade.service` and add:
+
+```ini
+[Service]
+ExecStartPre=/bin/mount -o remount,rw /boot
+ExecStopPost=/bin/mount -o remount,ro /boot
+```
+
+`ExecStopPost` also runs when the upgrade fails. Do not remount in `PRE_UPGRADE_HOOK` or an APT hook: the script checks `/boot` before those run.
+
+If you did **not** set this up, do not just remount it. Linux can switch a filesystem to read-only after a disk error, so look for errors first with `sudo dmesg | grep -iE 'error|remount'` and make sure you have a backup.
+
+These commands assume `/boot` is a separate mount (`mountpoint /boot` tells you). If it is not, it belongs to `/`, and a read-only `/` stops the script earlier with its own message.
+
 **"Another safe-upgrade run is already in progress" (exit 75).**
 Normal if a run is active. If a run has held the lock for more than 6 hours, the script reports a possible hang and exits 1; check `ps` and the log.
 
@@ -481,7 +515,7 @@ No packages were changed. Fix the hook (test it standalone as root) or raise `PR
 - The script runs as root and executes `PRE_UPGRADE_HOOK` and `NOTIFY_CMD` as shell commands. Only trusted administrators may control its environment, unit files and hook scripts. Keep those files root-owned and not writable by others.
 - It refuses symlinks at its log, state and lock paths and requires them to be root-owned.
 - The log is opened once and verified (same file as the path, regular, single link, root-owned); ownership, permissions and all writes then go through that open descriptor, so a symlink or hard link swapped in later cannot redirect them. Temporary state files are created with `mktemp`.
-- Child processes run with `umask 022` and without the lock file descriptor.
+- Package tools and `PRE_UPGRADE_HOOK` run with `umask 022`; `NOTIFY_CMD` keeps the script's `umask 077`, so files it creates are private to root. None of them inherit the lock file descriptor.
 - `--force-confold` keeps your configuration on conflicts, so security-relevant changes in vendor defaults are not applied automatically; review drift reports.
 
 ## Known limitations
@@ -503,7 +537,7 @@ safe-upgrade.sh                    the script
 contrib/
   systemd/                         service, timer and /etc/default example
   needrestart/safe-upgrade.conf    keeps needrestart from restarting the running service
-  hooks/pre-upgrade-snapshot.sh    tested LVM/btrfs snapshot hook example
+  hooks/pre-upgrade-snapshot.sh    LVM/btrfs snapshot hook example
 tests/
   unit.bats                        unit tests (bats) for the script's functions
   cli.bats                         tests that execute the script (help, bad options, file hygiene)
@@ -529,10 +563,11 @@ CHANGELOG.md, SECURITY.md, LICENSE
 ### Running the tests locally
 
 ```bash
-# Unit, CLI and hook tests (install bats first: sudo apt-get install bats, or from bats-core)
+# Unit, CLI and hook tests (needs bats 1.5+: sudo apt-get install bats, or from
+# bats-core on Ubuntu 22.04, whose packaged 1.2.1 is too old)
 make test
 
-# Static checks (needs shellcheck)
+# Static checks (needs shellcheck and shfmt)
 make lint
 
 # End-to-end tests in Docker, one container per image
@@ -580,7 +615,7 @@ CI runs on pushes to `main`, on pull requests, on demand, and **weekly**, so a c
 
 - Real reboots, a real kernel upgrade, and `/boot` layouts of physical machines.
 - Real systemd is covered on GitHub’s Ubuntu runners only, not on Debian or Raspberry Pi OS
-- Snapshot hooks (LVM, btrfs, ZFS, hypervisor) and restoring from them.
+- Taking real snapshots (LVM, btrfs, ZFS, hypervisor) and restoring from them; the example hook is only tested in its dry-run mode.
 - Flatpak and Snap flows.
 - Raspberry Pi OS *kernels and firmware*. A CI job runs the offline integration
   tests against a real Pi OS arm64 userland (so `apt`/`dpkg` and the Pi `/boot` +

@@ -17,6 +17,7 @@ DPKG_INFO_DIR="${TEST_DPKG_INFO_DIR:-$DPKG_INFO_DIR}"
 : "${FAKE_PKGS:=}"                           # 'ii ' lines for write_package_snapshot
 : "${FAKE_UNIT:=}"                           # systemctl show output
 : "${FAKE_KERNEL_OWNER:=}"                   # package owning the running kernel
+: "${FAKE_KERNEL_OWNER_PATH:=*}"             # glob: paths dpkg-query -S knows
 
 uname() {
   if [ "${1-}" = -r ]; then printf '%s\n' "$FAKE_KERNEL"; else command uname "$@"; fi
@@ -29,6 +30,7 @@ apt-mark() {
 dpkg-query() {
   if [ "${1-}" = -S ]; then
     [ -n "$FAKE_KERNEL_OWNER" ] || return 1
+    [[ "${2-}" == $FAKE_KERNEL_OWNER_PATH ]] || return 1
     printf '%s: %s\n' "$FAKE_KERNEL_OWNER" "${2-}"
     return 0
   fi

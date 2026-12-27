@@ -17,12 +17,28 @@ and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
 - `contrib/systemd/safe-upgrade.service` sets `KillMode=mixed`, so stopping the
   service lets the running apt/dpkg step finish instead of sending it SIGTERM.
   **Upgrade note:** reinstall the unit to get this.
+- A read-only `/boot` now blocks every package change, not only a list of
+  boot-related packages: others (`udev`, CPU microcode, ...) rebuild the initramfs
+  too. **Upgrade note:** if you mount `/boot` read-only, make it writable for the
+  run; the README's troubleshooting section shows how, also for the timer.
 
 ### Fixed
 
 - A terminal hangup (for example a dropped SSH session) no longer kills the log
   writer first, which could end the run without a final status record or
   notification and block the next run.
+- A second signal during cleanup can no longer leave the run record unfinished,
+  which blocked the next run.
+- `apt-get check` waits for the dpkg lock like the other APT calls, instead of
+  failing a completed upgrade when another APT process holds it.
+- `PROTECTED_PKGS` and `POST_UPGRADE_SERVICES` may span several lines. Everything
+  after the first line was silently ignored, leaving those packages unprotected
+  and those services unchecked.
+- The kernels on disk are listed again when `/boot` is too full.
+- Installing headers for the running kernel no longer reports a pending reboot on
+  Debian 13 and Raspberry Pi OS.
+- The package owning the running kernel's modules is also found under
+  `/usr/lib/modules` (Debian 13).
 - A failing `full-upgrade`, `autoremove` or dpkg repair exits 1 as documented,
   not with the exit code of apt or dpkg.
 - Reboot detection recognises Debian 13 rebuilds (`6.12.115+deb13-amd64` to
@@ -35,8 +51,10 @@ and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
   `SECURITY.md`.
 - Documentation: `PROTECTED_PKGS` replaces the default list; `--flatpak` and
   `--snap` always trigger the hook; the example hook's settings and its lack of
-  snapshot cleanup; `linux-modules-*` packages exist on Ubuntu only; commands
-  that failed when copied.
+  snapshot cleanup; `linux-modules-*` packages exist on Ubuntu only; the umask of
+  `NOTIFY_CMD`; the tools needed by `make lint` and `make test`; commands that
+  failed when copied.
+- All text files are checked out with LF line endings, including the systemd units.
 
 ## [0.3.0]
 

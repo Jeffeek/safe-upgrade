@@ -28,7 +28,7 @@ mk_modules() { mkdir -p "$TEST_MODULES_DIR/$1"; }
 # Its mtime is now (after boot) unless 'old' puts it an hour before boot.
 mk_dpkg_list() {
   local f="$TEST_DPKG_INFO_DIR/$1.list" btime
-  printf '%s\n' /. /lib /lib/modules "$2" "$2/modules.dep" >"$f"
+  printf '%s\n' /. /lib /lib/modules "$2" "$2/kernel" >"$f"
   if [ "${3-}" = old ]; then
     btime=$(awk '$1 == "btime" {print $2}' /proc/stat)
     touch -d "@$((btime - 3600))" "$f"

@@ -237,6 +237,7 @@ run_script -- --no-reboot
 assert_rc 0
 assert_out "Upgrading packages"
 assert_real_apt 'full-upgrade'
+assert_file_has "$FAKE_APT_LOG" '^apt-get check .*DPkg::Lock::Timeout=[1-9]'
 assert_glob "$STATE/packages-*.before"
 assert_glob "$STATE/packages-*.after"
 assert_file_has "$(ls "$STATE"/run-*.status 2>/dev/null | head -n1)" '^success '

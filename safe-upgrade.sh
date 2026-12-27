@@ -38,7 +38,7 @@
 # service/configuration files):
 #   MAX_REMOVALS       max packages full-upgrade may remove (default 5)
 #   MAX_AUTOREMOVALS   max packages autoremove may remove (default 15)
-#   PROTECTED_PKGS     space-separated package names/glob patterns that must
+#   PROTECTED_PKGS     space- or newline-separated package names/globs that must
 #                      never be removed; built-in essential/protected, held,
 #                      and running-kernel owner packages are protected
 #                      independently and fail closed. Architecture qualifiers
@@ -60,7 +60,7 @@
 #                      on failure, when vendor config files were saved next to
 #                      kept configuration (config drift), or when a reboot is
 #                      required but was not scheduled.
-#   POST_UPGRADE_SERVICES  space-separated systemd unit names checked after
+#   POST_UPGRADE_SERVICES  space- or newline-separated systemd units checked after
 #                      package updates. A unit is flagged when it is 'failed',
 #                      stuck in an auto-restart loop, or expected to be active
 #                      (i.e. not a oneshot without RemainAfterExit) but is not.
@@ -281,6 +281,9 @@ run_notify() { # status_text exit_code
 on_exit() {
   local rc=$? status_text=failed waited=0 max_ticks=60 tee_hung=0 notify_wanted=0
   trap - EXIT ERR
+  # A hangup often arrives twice (terminal, then login shell). A repeated signal
+  # must not end this handler before the run record is final.
+  trap '' HUP INT TERM
   # We are exiting; a failure in cleanup must not mask the caller's exit code.
   set +e
 
@@ -340,6 +343,9 @@ on_exit() {
       notify_wanted=1
     fi
     if [ "$notify_wanted" -eq 1 ]; then
+      # Ignored signals are inherited; a no-op handler is not, so NOTIFY_CMD can
+      # still be terminated by its timeout.
+      trap : HUP INT TERM
       [ "$rc" -eq 0 ] && status_text=ok
       run_notify "$status_text" "$rc" || {
         printf '%s [WARN] NOTIFY_CMD failed or timed out (upgrade exit code remains %s).\n' \
@@ -394,7 +400,7 @@ run_apt() {
 
 _report_boot_space_recovery() {
   warn "Free space on $BOOT_DIR is insufficient. Candidate kernels on disk:"
-  find "$BOOT_DIR" -maxdepth 1 -type f -name 'vmlinuz-*' -printf '    %f\n' 2>/dev/null >&2 || true
+  find "$BOOT_DIR" -maxdepth 1 -type f -name 'vmlinuz-*' -printf '    %f\n' >&2 2>/dev/null || true
   warn "Installed linux-image packages (newest first):"
   dpkg-query -W -f='${binary:Package}\t${Version}\n' 'linux-image-*' 2>/dev/null |
     sort -k2 -V -r | head -n 10 | sed 's/^/    /' >&2 || true
@@ -431,10 +437,10 @@ check_space() { # path minimum_mb
     options=$(findmnt -no OPTIONS -T "$mp" 2>/dev/null) || die "Cannot determine filesystem options for $mp."
     if [[ ",$options," == *,ro,* ]]; then
       if [ "$mp" = "$BOOT_DIR" ]; then
-        # Not fatal by itself: only upgrades that write to /boot are blocked
-        # (see boot_plan_ok). Space cannot be meaningfully checked here.
+        # Not fatal by itself: a run with nothing to change may continue (see
+        # boot_plan_ok). Space cannot be meaningfully checked here.
         BOOT_READONLY=1
-        warn "$mp is mounted read-only; upgrades that write boot files will be refused."
+        warn "$mp is mounted read-only; package changes will be refused."
         return 0
       fi
       die "Filesystem containing $mp is mounted read-only."
@@ -463,14 +469,12 @@ check_all_space() {
   check_space "$BOOT_DIR" "$MIN_BOOT_MB"
 }
 
-# With a read-only /boot, refuse plans that install/remove boot-related
-# packages, which would otherwise fail halfway and leave a half-configured kernel.
+# With a read-only /boot, refuse every package change. Many packages besides the
+# kernel rebuild the initramfs (udev, microcode, cryptsetup, ...), and a failed
+# rebuild leaves them half-configured; no list of names would be complete.
 boot_plan_ok() { # simulation_output
   [ "$BOOT_READONLY" -eq 1 ] || return 0
-  if grep -Eq '^(Inst|Remv|Purg) (linux-image|initramfs-tools|grub|shim|systemd-boot|flash-kernel|u-boot)' <<<"$1"; then
-    return 1
-  fi
-  return 0
+  ! grep -Eq '^(Inst|Remv|Purg) ' <<<"$1"
 }
 
 # Architecture qualifiers are ignored on both sides: apt prints native packages
@@ -491,7 +495,8 @@ build_protected_patterns() {
   local -a configured=()
   PROTECTED_EFFECTIVE=()
 
-  read -ra configured <<<"$PROTECTED_PKGS"
+  # read stops at the first newline; turn newlines into spaces so none are lost.
+  read -ra configured <<<"${PROTECTED_PKGS//$'\n'/ }"
   for package in "${configured[@]+"${configured[@]}"}"; do
     PROTECTED_EFFECTIVE+=("${package%%:*}")
   done
@@ -538,7 +543,9 @@ build_protected_patterns() {
   done < <(
     {
       dpkg-query -S "$BOOT_DIR/vmlinuz-$running_kernel" 2>/dev/null || true
+      # dpkg knows the path as packaged: /usr/lib since Debian 13, /lib before.
       dpkg-query -S "/lib/modules/$running_kernel" 2>/dev/null || true
+      dpkg-query -S "/usr/lib/modules/$running_kernel" 2>/dev/null || true
     } | awk -F': ' '{n=split($1,a,/, */); for(i=1;i<=n;i++) print a[i]}'
   )
   PROTECTED_EFFECTIVE+=(
@@ -653,14 +660,15 @@ needs_reboot_by_modules() { # running_release
 # Success when a package owning the running kernel's module tree was installed
 # after boot, i.e. the kernel was replaced in place under the same release name.
 # dpkg rewrites a package's .list file on every install/upgrade; DKMS and depmod
-# do not touch it, so module rebuilds do not cause false positives.
+# do not touch it, so module rebuilds do not cause false positives. Only the
+# "kernel" subdirectory counts: linux-headers packages also own the tree's root.
 running_kernel_replaced() { # running_release
   local running=$1 btime f
   [ -d "$DPKG_INFO_DIR" ] || return 1
   btime=$(awk '$1 == "btime" {print $2}' /proc/stat 2>/dev/null) || return 1
   [[ "$btime" =~ ^[0-9]+$ ]] || return 1
   while IFS= read -r -d '' f; do
-    if grep -qxF -e "/lib/modules/$running" -e "/usr/lib/modules/$running" -- "$f"; then
+    if grep -qxF -e "/lib/modules/$running/kernel" -e "/usr/lib/modules/$running/kernel" -- "$f"; then
       return 0
     fi
   done < <(find "$DPKG_INFO_DIR" -maxdepth 1 -name '*.list' -newermt "@$btime" -print0 2>/dev/null)
@@ -958,7 +966,7 @@ check_post_upgrade_services() {
     info "Waiting ${POST_UPGRADE_SETTLE_SECONDS}s before checking services"
     sleep "$POST_UPGRADE_SETTLE_SECONDS"
   fi
-  read -ra service_list <<<"$POST_UPGRADE_SERVICES"
+  read -ra service_list <<<"${POST_UPGRADE_SERVICES//$'\n'/ }"
   for service in "${service_list[@]+"${service_list[@]}"}"; do
     if ! systemctl cat "$service" >/dev/null 2>&1; then
       warn "POST_UPGRADE_SERVICES references unknown unit: $service"
@@ -1209,7 +1217,7 @@ main() {
       begin_mutation # rollback point first: the repair itself is a mutation
       with_clean_umask dpkg --configure -a --force-confdef --force-confold ||
         die "dpkg repair failed (output above)."
-      run_apt check || die "APT dependency check failed after dpkg repair."
+      run_apt check -o "DPkg::Lock::Timeout=$APT_LOCK_TIMEOUT" || die "APT dependency check failed after dpkg repair."
     fi
   fi
 
@@ -1230,7 +1238,7 @@ main() {
   summary=$(grep -E '^[0-9]+ upgraded,' <<<"$sim" || true)
   [ -z "$summary" ] || info "APT summary: $summary"
   guard_removals "full-upgrade" "$sim" "$MAX_REMOVALS" || die "Aborting: removal guard tripped. Review manually."
-  boot_plan_ok "$sim" || die "Aborting: $BOOT_DIR is read-only but this upgrade changes boot-related packages. Remount it read-write and re-run."
+  boot_plan_ok "$sim" || die "Aborting: $BOOT_DIR is read-only, so packages cannot be changed safely. Remount it read-write and re-run."
 
   if [ "$DRY_RUN" -eq 1 ]; then
     info "Dry run complete; no packages were installed or removed. APT lists were refreshed."
@@ -1248,13 +1256,12 @@ main() {
       die "Final upgrade simulation failed."
     fi
     guard_removals "final full-upgrade" "$sim" "$MAX_REMOVALS" || die "Aborting: final removal guard tripped."
-    boot_plan_ok "$sim" || die "Aborting: $BOOT_DIR became read-only or the plan changed; boot-related packages would be touched."
 
     info "Upgrading packages"
     run_apt "${APT_OPTS[@]}" full-upgrade || die "apt-get full-upgrade failed (output above)."
 
     # Verify package dependency consistency before autoremove.
-    run_apt check || die "APT dependency check failed after full-upgrade."
+    run_apt check -o "DPkg::Lock::Timeout=$APT_LOCK_TIMEOUT" || die "APT dependency check failed after full-upgrade."
   else
     info "No packages need upgrading."
   fi
@@ -1266,15 +1273,14 @@ main() {
       warn "Autoremove skipped by removal guard; review with: apt-get -s autoremove"
       FAILED=1
     elif ! boot_plan_ok "$asim"; then
-      warn "Autoremove skipped: $BOOT_DIR is read-only and autoremove would remove boot-related packages."
+      warn "Autoremove skipped: $BOOT_DIR is read-only, so packages cannot be changed safely."
       FAILED=1
     elif [ "$acount" -gt 0 ]; then
       begin_mutation
       # Re-simulate right before the transaction: begin_mutation may have run
       # the pre-upgrade hook for minutes while other APT clients changed state.
       if asim=$(run_apt -s autoremove "${APT_OPTS[@]}" 2>&1) &&
-        guard_removals "final autoremove" "$asim" "$MAX_AUTOREMOVALS" &&
-        boot_plan_ok "$asim"; then
+        guard_removals "final autoremove" "$asim" "$MAX_AUTOREMOVALS"; then
         info "Removing unneeded dependencies"
         run_apt "${APT_OPTS[@]}" autoremove || die "apt-get autoremove failed (output above)."
       else
