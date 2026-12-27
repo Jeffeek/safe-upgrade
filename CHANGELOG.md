@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
 
 ## [Unreleased]
 
+## [0.4.1]
+
 ## [0.4.0]
 
 ### Added
@@ -185,7 +187,8 @@ and the project uses [Semantic Versioning](https://semver.org/) (0.x = beta).
   Debian 12/13 and Ubuntu 22.04/24.04, weekly scheduled run, tag-triggered
   release.
 
-[Unreleased]: https://github.com/Jeffeek/safe-upgrade/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Jeffeek/safe-upgrade/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/Jeffeek/safe-upgrade/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Jeffeek/safe-upgrade/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Jeffeek/safe-upgrade/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Jeffeek/safe-upgrade/compare/v0.2.0...v0.2.1
