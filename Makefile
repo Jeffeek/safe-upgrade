@@ -2,18 +2,23 @@ SHELL := /bin/bash
 SCRIPT := safe-upgrade.sh
 IMAGES ?= debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 ubuntu:26.04
 
+# Release workflow scripts (not part of the release tarball, hence the wildcard)
+RELEASE_SH := $(wildcard .github/scripts/*.sh)
+
 # Files checked by shfmt
 SH_FILES := $(SCRIPT) \
   tests/test_helper.bash tests/stubs.bash \
   tests/integration/container-test.sh \
   tests/integration/systemd-test.sh \
-  contrib/hooks/pre-upgrade-snapshot.sh
-BATS_FILES := $(wildcard tests/*.bats)
+  contrib/hooks/pre-upgrade-snapshot.sh \
+  $(RELEASE_SH)
+BATS_FILES := $(wildcard tests/*.bats .github/scripts/*.bats)
 # Executable scripts checked by bash -n and shellcheck (bats files are not valid bash)
 CHECK_SH := $(SCRIPT) \
   tests/integration/container-test.sh \
   tests/integration/systemd-test.sh \
-  contrib/hooks/pre-upgrade-snapshot.sh
+  contrib/hooks/pre-upgrade-snapshot.sh \
+  $(RELEASE_SH)
 
 .PHONY: help lint hygiene fmt fmt-check test integration check
 

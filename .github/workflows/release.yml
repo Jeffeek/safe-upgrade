@@ -31,6 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the release notes need the history and tags
 
       - name: Build assets
         env:
@@ -41,6 +42,7 @@ jobs:
           pkg="safe-upgrade-${TAG}"
           mkdir "dist/${pkg}"
           cp Makefile .editorconfig safe-upgrade.sh README.md LICENSE CHANGELOG.md SECURITY.md "dist/${pkg}/"
+          bash .github/scripts/changelog-release.sh "$TAG" "dist/${pkg}/CHANGELOG.md"
           cp -r tests "dist/${pkg}/tests"
           cp -r contrib "dist/${pkg}/contrib"
           tar -C dist -czf "dist/${pkg}.tar.gz" "${pkg}"
@@ -59,8 +61,57 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -eu
-          flags=(--generate-notes --title "$TAG")
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^")
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$TAG" -f previous_tag_name="$prev" --jq .body > generated.md
+          bash .github/scripts/release-notes.sh "$prev" "$TAG" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" < generated.md > notes.md
+          flags=(--notes-file notes.md --title "$TAG")
           case "$TAG" in v0.*|*-*) flags+=(--prerelease) ;; esac
           gh release create "$TAG" \
             dist/safe-upgrade.sh "dist/safe-upgrade-${TAG}.tar.gz" dist/SHA256SUMS \
             "${flags[@]}"
+
+  # A separate job, so that it can be re-run alone if it fails after publishing.
+  changelog:
+    name: Update CHANGELOG.md on main
+    needs: [release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main # the tag may be behind main by now
+          persist-credentials: false
+
+      # main requires pull requests and signed commits. GITHUB_TOKEN cannot bypass
+      # that, so this needs an admin's token; GitHub signs commits made through
+      # this mutation. Entries added to [Unreleased] while the release was running
+      # end up under the new version.
+      - name: Commit the new version section
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          : "${GH_TOKEN:?add the RELEASE_TOKEN secret (see Releasing in README.md), then re-run this job}"
+          bash .github/scripts/changelog-release.sh "$TAG" CHANGELOG.md
+          if git diff --quiet -- CHANGELOG.md; then exit 0; fi
+          base64 -w0 CHANGELOG.md > "$RUNNER_TEMP/changelog.b64"
+          # shellcheck disable=SC2016 # $repo etc. are GraphQL variables
+          gh api graphql \
+            -f repo="$GITHUB_REPOSITORY" \
+            -f head="$(git rev-parse HEAD)" \
+            -f message="chore(changelog): release $TAG" \
+            -F contents="@$RUNNER_TEMP/changelog.b64" \
+            -f query='
+              mutation($repo: String!, $head: GitObjectID!, $message: String!, $contents: Base64String!) {
+                createCommitOnBranch(input: {
+                  branch: {repositoryNameWithOwner: $repo, branchName: "main"}
+                  expectedHeadOid: $head
+                  message: {headline: $message}
+                  fileChanges: {additions: [{path: "CHANGELOG.md", contents: $contents}]}
+                }) { commit { url } }
+              }' --jq .data.createCommitOnBranch.commit.url

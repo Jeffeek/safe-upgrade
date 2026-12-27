@@ -548,11 +548,12 @@ tests/
     systemd-test.sh                real-systemd tests (disposable VM only)
 .github/workflows/
   ci.yml                           lint + unit matrix + Docker/systemd/Pi integration
-  release.yml                      tag-triggered release (runs CI first)
+  release.yml                      tag-triggered release (runs CI first), then updates CHANGELOG.md
   jactionlint.yml                  static analysis of the workflows themselves
   links.yml                        Markdown link checker (lychee)
   zizmor.yml                       workflow security audit (zizmor)
   scorecard.yml                    OpenSSF Scorecard supply-chain audit
+.github/scripts/                   changelog and release-notes scripts for release.yml, with tests
 .github/dependabot.yml             weekly, grouped GitHub Actions bumps
 .github/ISSUE_TEMPLATE/            bug report / feature request forms
 Makefile                           make lint | fmt | fmt-check | test | integration | check
@@ -629,10 +630,13 @@ Treat the test suite as evidence, not proof. Test on a copy of your own system b
 
 ### Releasing
 
-1. Update `CHANGELOG.md`.
+1. Make sure the changes are listed under `[Unreleased]` in `CHANGELOG.md`. Do not add the version heading yourself.
 2. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`.
-3. The **Release** workflow runs the full CI, then publishes a GitHub release with `safe-upgrade.sh`, a source tarball and `SHA256SUMS`. Versions `v0.*` and tags containing `-` are marked as pre-releases.
-4. Users can verify a download: `sha256sum -c SHA256SUMS`.
+3. The **Release** workflow runs the full CI, then publishes a GitHub release with `safe-upgrade.sh`, a source tarball and `SHA256SUMS`. Versions `v0.*` and tags containing `-` are marked as pre-releases. The release notes list the merged pull requests and the commits made directly to `main`.
+4. The workflow then commits to `main`: the `[Unreleased]` entries move under the new version, and the compare links at the end of `CHANGELOG.md` are updated.
+5. Users can verify a download: `sha256sum -c SHA256SUMS`.
+
+Step 4 needs a repository secret named `RELEASE_TOKEN`: a fine-grained personal access token of a repository admin, limited to this repository, with **Contents: read and write**. The branch rules on `main` block the default workflow token. If the token is missing or expired, the release is still published; fix the secret and re-run the failed job.
 
 In the repository settings, require the **CI passed** check on `main` so a failing test blocks merges.
 

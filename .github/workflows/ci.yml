@@ -65,7 +65,7 @@ jobs:
           bats --version
 
       - name: Run tests as a normal user
-        run: bats --print-output-on-failure tests/unit.bats tests/cli.bats tests/hooks.bats
+        run: bats --print-output-on-failure tests/unit.bats tests/cli.bats tests/hooks.bats .github/scripts/release.bats
 
       - name: Run tests as root (covers the root-only branches)
         run: sudo "$(command -v bats)" --print-output-on-failure tests/unit.bats tests/cli.bats tests/hooks.bats
